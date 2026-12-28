@@ -8,6 +8,7 @@
     floorplan: null,
     live: null,
     sessions: [],
+    discovery: null,     // unpaired nodes seen by the collector
     view: "2d",          // "2d" | "3d"
     mode: "view",        // "view" | "record" | "edit"
     showLinks: true,
@@ -2934,6 +2935,7 @@
     buildLayoutFloorSelect();
     renderLayoutFloorProps();
     renderLayoutItemProps();
+    renderLayoutDiscovered();
     renderLayoutMsgs();
   }
 
@@ -3060,6 +3062,153 @@
     });
   }
 
+  // =====================================================================
+  // Node discovery & pairing
+  // =====================================================================
+  // Unpaired nodes are those the collector hears (latest.json, keyed by MAC)
+  // whose MAC is not in the floorplan yet. Pairing writes them into the
+  // floorplan (persistent); deleting a node in Layout mode un-pairs it.
+  async function loadDiscovery() {
+    try {
+      state.discovery = await apiJson("/api/discovery");
+    } catch (err) {
+      return; // keep the last snapshot; the panel just stays stale
+    }
+    renderDiscovery();
+    if (layoutActive()) renderLayoutDiscovered();
+  }
+
+  function discoverySig() {
+    const items = (state.discovery && state.discovery.unpaired) || [];
+    return JSON.stringify([state.mode, layout.floorId,
+      items.map(d => [d.mac, d.name, d.online, d.links, d.fw, d.ip])]);
+  }
+
+  function renderDiscovery() {
+    const list = $("discoveredList");
+    if (!list) return;
+    const sel = $("discoveredFloor");
+    if (sel && (!sel.options || !sel.options.length || !sel.innerHTML)) {
+      const floors = (state.floorplan && state.floorplan.floors) || [];
+      sel.innerHTML = '<option value="">Auto (least populated)</option>' +
+        floors.map(f => `<option value="${f.id}">${escHtml(f.name || ("Floor " + f.id))}</option>`).join("");
+    }
+    if (renderDiscovery._sig === discoverySig()) return;
+    renderDiscovery._sig = discoverySig();
+    const items = (state.discovery && state.discovery.unpaired) || [];
+    const sum = $("discoveredSummary");
+    if (sum) sum.textContent = items.length ? (items.length + " waiting") : "none";
+    if (!items.length) {
+      list.innerHTML = '<div class="empty-msg">No unpaired nodes. Flash a node, give it Wi-Fi + <code>DEST</code> (serial <code>WIFI ...</code> / <code>DEST ip port</code> or <code>POST /config</code>) and it will appear here.</div>';
+      return;
+    }
+    const inLayout = state.mode === "layout";
+    list.innerHTML = items.map(d => {
+      const meta = [d.fw, d.links ? (d.links + " links") : null, d.ip || null,
+                    d.age_s != null ? (Math.round(d.age_s) + "s ago") : null].filter(Boolean).join(" \u00b7 ");
+      return '<div class="disc-row">' +
+        '<span class="dot ' + (d.online ? "on" : "off") + '"></span>' +
+        '<div class="disc-main"><strong>' + escHtml(d.name) + '</strong>' +
+        '<span class="disc-mac">' + escHtml(d.mac) + '</span>' +
+        (meta ? '<span class="disc-meta">' + escHtml(meta) + '</span>' : '') + '</div>' +
+        '<button class="btn btn-sm btn-primary" data-pair="' + escHtml(d.mac) + '" data-name="' + escHtml(d.name) + '"' +
+        (inLayout ? ' disabled title="Save or discard the layout edit first"' : '') + '>Pair</button></div>';
+    }).join("");
+    list.querySelectorAll("[data-pair]").forEach(b => b.addEventListener("click", () => pairDiscovered(b.dataset.pair, b.dataset.name)));
+  }
+
+  async function pairDiscovered(mac, name) {
+    const sel = $("discoveredFloor");
+    const floorVal = sel && sel.value ? Number(sel.value) : null;
+    try {
+      const res = await apiJson("/api/floorplan/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mac: mac, name: name, floor: floorVal })
+      });
+      if (res.floorplan) state.floorplan = Object.assign({}, res.floorplan, { rev: res.rev });
+      const node = (state.floorplan && state.floorplan.nodes || {})[res.node_id] || {};
+      showToast((res.already ? "Already paired as " : "Paired as ") + res.node_id +
+        (node.floor ? " on " + floorName(node.floor) : "") + " \u2014 open Layout to position it.");
+      if (res.models_stale) showToast("Node set changed - retrain both models when you are done.", true);
+      await loadDiscovery();
+      renderAll();
+    } catch (err) {
+      showToast("Pair failed: " + err.message, true);
+    }
+  }
+
+  function floorName(fid) {
+    const f = ((state.floorplan && state.floorplan.floors) || []).find(x => Number(x.id) === Number(fid));
+    return f ? (f.name || ("Floor " + f.id)) : ("floor " + fid);
+  }
+
+  // ---- pairing from inside the Layout editor (edits the draft, saved with the layout) ----
+  function renderLayoutDiscovered() {
+    const host = $("layoutDiscovered");
+    if (!host || !layout.draft) return;
+    const items = (state.discovery && state.discovery.unpaired) || [];
+    const fl = layoutFloor();
+    const head = "<h4>Discovered nodes</h4>";
+    if (!items.length) {
+      host.innerHTML = head + '<div class="muted">The collector is not hearing any unpaired nodes right now.</div>';
+      return;
+    }
+    host.innerHTML = head +
+      '<div class="muted">Add places a node on this floor; drag it, then <strong>Save layout</strong>.</div>' +
+      items.map(d => '<div class="disc-row"><span class="dot ' + (d.online ? "on" : "off") + '"></span>' +
+        '<div class="disc-main"><strong>' + escHtml(d.name) + '</strong>' +
+        '<span class="disc-mac">' + escHtml(d.mac) + '</span></div>' +
+        '<button class="btn btn-sm btn-ghost" data-lpair="' + escHtml(d.mac) + '" data-lname="' + escHtml(d.name) + '">Add</button></div>').join("");
+    host.querySelectorAll("[data-lpair]").forEach(b => b.addEventListener("click", () => layoutPairDiscovered(b.dataset.lpair, b.dataset.lname)));
+  }
+
+  function layoutUniqueId(name) {
+    const base = String(name || "node").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "node";
+    const used = new Set(Object.keys((layout.draft && layout.draft.nodes) || {}));
+    if (!used.has(base)) return base;
+    for (let i = 2; i < 1000; i++) { const c = base + "-" + i; if (!used.has(c)) return c; }
+    return base + "-x";
+  }
+  function layoutFreeSpot(w, d, sameFloor, clearance) {
+    clearance = clearance || 1.5;
+    const fracs = [0.5, 0.35, 0.65, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85];
+    let best = { x: luR(w / 2), y: luR(d / 2) }, bestD = -1;
+    for (const fy of fracs) {
+      for (const fx of fracs) {
+        const x = w * fx, y = d * fy;
+        const dist = sameFloor.length ? Math.min.apply(null, sameFloor.map(n => Math.hypot(n.x - x, n.y - y))) : 999;
+        if (dist >= clearance) return { x: luR(x), y: luR(y) };
+        if (dist > bestD) { bestD = dist; best = { x: luR(x), y: luR(y) }; }
+      }
+    }
+    return best;
+  }
+  function layoutPairDiscovered(mac, name) {
+    const fl = layoutFloor();
+    if (!fl || !layout.draft) return;
+    const nodes = layout.draft.nodes;
+    const macL = String(mac || "").toLowerCase();
+    if (Object.values(nodes).some(n => String(n.mac || "").toLowerCase() === macL)) {
+      showToast("That MAC is already on the floorplan.", true);
+      return;
+    }
+    const id = layoutUniqueId(name);
+    const { w, d } = layoutFloorSize(fl);
+    const sameFloor = Object.values(nodes).filter(n => Number(n.floor) === Number(fl.id));
+    const spot = layoutFreeSpot(w, d, sameFloor);
+    nodes[id] = {
+      id: id, label: String(name || id).slice(0, 40), mac: macL, kind: "mesh",
+      floor: Number(fl.id), x: spot.x, y: spot.y,
+      z: luR(Number(fl.z_base || 0) + 3, 2), z_offset_ft: 3, link: true, heatmap_floors: [], notes: ""
+    };
+    layout.sel = { type: "node", id: id };
+    layout.dirty = true;
+    renderLayoutPanel();
+    drawLayout();
+    showToast("Added " + id + " \u2014 drag it into place, then Save layout.");
+  }
+
   window.addEventListener("resize", renderAll);
 
   (async function init() {
@@ -3077,6 +3226,8 @@
       await loadSessions();
       await loadModelStatus();
       setInterval(loadModelStatus, 1500);
+      loadDiscovery();
+      setInterval(loadDiscovery, 2000);
       updateTargetReadout();
       await pollLive();
       setInterval(pollLive, 220);

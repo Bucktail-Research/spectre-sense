@@ -76,6 +76,30 @@ class FloorplanSchemaTest(unittest.TestCase):
         self.assertEqual(len(segs), 4)
         self.assertEqual(len(fps.dedupe_segments(segs + segs)), 4)
 
+    def test_find_node_by_mac(self):
+        self.assertEqual(fps.find_node_by_mac(self.fp, "02:00:00:00:00:02".upper()), "node-2")
+        self.assertIsNone(fps.find_node_by_mac(self.fp, "02:00:00:00:00:99"))
+
+    def test_sanitize_node_id_unique(self):
+        self.assertEqual(fps.sanitize_node_id("S3-1", []), "s3-1")
+        self.assertEqual(fps.sanitize_node_id("Node 9!", ["node-9"]), "node-9-2")
+        self.assertEqual(fps.sanitize_node_id("", []), "node")
+
+    def test_default_floor_is_least_populated(self):
+        fp = json.loads(json.dumps(self.fp))
+        # example: floor 2 has 3 mesh nodes, floors 1 and 3 have 1 each -> lowest id wins
+        self.assertEqual(fps.default_floor_id(fp), 1)
+        fp["nodes"]["node-9"] = {"id": "node-9", "kind": "mesh", "floor": 1, "x": 1, "y": 1}
+        fp["nodes"]["node-8"] = {"id": "node-8", "kind": "mesh", "floor": 1, "x": 2, "y": 2}
+        self.assertEqual(fps.default_floor_id(fp), 3)
+
+    def test_free_spot_avoids_existing_nodes(self):
+        x, y = fps.free_spot(self.fp, 2, clearance=1.5)
+        self.assertTrue(0 <= x <= 30 and 0 <= y <= 20)
+        for n in self.fp["nodes"].values():
+            if n["floor"] == 2:
+                self.assertGreaterEqual(((n["x"] - x) ** 2 + (n["y"] - y) ** 2) ** 0.5, 1.5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -119,6 +119,31 @@ to `<SPECTRE_BASE_DIR>/backups/`). If the node set changed, models are flagged
 stale — retrain. Each floor has `walls`, `doors`, `stairs`, `fixtures`, `labels`
 and `rooms`; `nodes` carry `floor`, `x`, `y`, `z`, `z_offset_ft` and `mac`.
 
+### 4b. Pair discovered nodes
+
+Once a node has Wi-Fi + `DEST` configured it starts sending `CSM3` packets and the
+collector writes it to `latest.json` (keyed by its MAC). The viewer's **Discover
+nodes** card lists every MAC the collector hears that is **not on the floorplan
+yet** (name, MAC, firmware, IP, links, online/offline):
+
+* pick a floor in *Place on floor* (or leave *Auto (least populated)*) and press
+  **Pair** — the node is added to `floorplan.json` with its own id (from the node's
+  `NAME`), a free starting position on that floor, and `z = floor z_base + 3 ft`.
+  Open **Layout** to drag it where it really sits.
+* you can also pair from inside **Layout** (the *Discovered nodes* box adds the
+  node to the current floor in your draft; it is written on **Save layout**).
+* **Persistence**: a paired node is part of the floorplan, so it stays on the map
+  (shown grey/offline) when the device is unplugged, loses power or drops off
+  Wi-Fi. It only disappears if you delete it explicitly — in **Layout**, select
+  the node and press *Delete selected* (or `POST /api/floorplan/unpair`).
+* pairing is idempotent by MAC: pressing Pair again for an already-paired MAC
+  returns the existing node instead of creating a duplicate.
+* after pairing a new node the node set changes, so the models are flagged stale
+  (`models_stale`) — retrain when you are done placing nodes.
+
+API: `GET /api/discovery`, `POST /api/floorplan/pair` (`{mac, name?, floor?, x?, y?}`),
+`POST /api/floorplan/unpair` (`{id}`).
+
 ### 5. Record and train
 
 1. **Empty House**: 2–3 minutes with nobody moving (this is the per-link

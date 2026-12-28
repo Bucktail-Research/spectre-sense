@@ -616,3 +616,19 @@ body {
 .layout-msgs li { margin: 2px 0; }
 .layout-msgs li.err { color: #fca5a5; }
 .layout-msgs li.warn { color: #fcd34d; }
+
+/* ---- Discover / pairing rows ---- */
+.disc-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.disc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.disc-main { display: flex; flex-direction: column; min-width: 0; flex: 1; font-size: 12.5px; }
+.disc-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.disc-mac { color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.disc-meta { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

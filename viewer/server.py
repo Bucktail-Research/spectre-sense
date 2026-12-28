@@ -89,6 +89,37 @@ def read_latest_snapshot() -> dict[str, Any]:
     return {"updated": None, "updated_epoch": 0, "packets_total": 0, "packets_bad": 0, "nodes": {}}
 
 
+def unpaired_live_nodes(snapshot: dict[str, Any], fp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Nodes the collector currently hears that are not on the floorplan yet."""
+    paired = {
+        str(n.get("mac") or "").strip().lower()
+        for n in (fp.get("nodes") or {}).values()
+        if isinstance(n, dict) and n.get("mac")
+    }
+    out: list[dict[str, Any]] = []
+    for mac, entry in (snapshot.get("nodes") or {}).items():
+        mac_l = str(mac).lower()
+        if mac_l in paired or not isinstance(entry, dict):
+            continue
+        tel = entry.get("telemetry") or {}
+        age_s = entry.get("age_s")
+        online = bool(entry.get("online")) and age_s is not None and float(age_s) <= 6.0
+        out.append({
+            "mac": mac_l,
+            "name": str(tel.get("node") or tel.get("name") or mac_l),
+            "fw": tel.get("fw"),
+            "protocol": tel.get("protocol"),
+            "ip": entry.get("src_ip"),
+            "online": online,
+            "age_s": age_s,
+            "rate_hz": entry.get("rate_hz"),
+            "links": len(tel.get("links") or {}),
+            "ch": tel.get("ch"),
+        })
+    out.sort(key=lambda d: (not d["online"], str(d["name"]).lower()))
+    return out
+
+
 class FloorplanStore:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -248,6 +279,82 @@ class FloorplanStore:
             os.replace(tmp, self.path)
             self._rebuild_indices()
             return self.get_copy()
+
+    def pair_node(self, mac: str, *, name: str | None = None, label: str | None = None,
+                  node_id: str | None = None, floor: int | None = None,
+                  x: float | None = None, y: float | None = None,
+                  z_offset_ft: float = 3.0, kind: str = "mesh",
+                  backup_dir: Path | None = None) -> dict[str, Any]:
+        """Add a discovered node to the floorplan, keyed by its MAC (idempotent).
+
+        The new node gets a unique id (from the node's reported name), the given
+        floor (or the least populated one), and either the requested x/y or the
+        first free spot on a coarse grid. Saving keeps the node on the map even
+        when the device is unplugged or out of range; only an explicit delete
+        removes it.
+        """
+        mac_l = str(mac or "").strip().lower()
+        if not fps.MAC_RE.match(mac_l):
+            raise ValueError("mac must look like aa:bb:cc:dd:ee:ff")
+        with self.lock:
+            fp = self.get_copy()
+            fp.pop("rev", None)
+            existing = fps.find_node_by_mac(fp, mac_l)
+            if existing is not None:
+                return {"node_id": existing, "already": True, "floorplan": fp,
+                        "rev": fps.floorplan_rev(fp), "warnings": []}
+            floors = fp.get("floors") or []
+            if not floors:
+                raise ValueError("floorplan has no floors yet - create one in the Layout editor")
+            fl_ids = [int(f["id"]) for f in floors if fps._num(f.get("id")) is not None]
+            if floor is None or int(floor) not in fl_ids:
+                floor = fps.default_floor_id(fp)
+                if floor is None:
+                    raise ValueError("floorplan has no floors yet")
+            floor = int(floor)
+            if x is None or y is None:
+                fx, fy = fps.free_spot(fp, floor)
+                x = fx if x is None else float(x)
+                y = fy if y is None else float(y)
+            nid = fps.sanitize_node_id(node_id or name or "node", (fp.get("nodes") or {}).keys())
+            fl = next(f for f in floors if int(f["id"]) == floor)
+            zb = float(fps._num(fl.get("z_base"), 0.0) or 0.0)
+            zoff = max(0.0, float(z_offset_ft))
+            nodes = fp.setdefault("nodes", {})
+            nodes[nid] = {
+                "id": nid,
+                "label": str(label or name or nid)[:40],
+                "mac": mac_l,
+                "kind": kind if kind in fps.NODE_KINDS else "mesh",
+                "floor": floor,
+                "x": round(float(x), 2),
+                "y": round(float(y), 2),
+                "z": round(zb + zoff, 2),
+                "z_offset_ft": round(zoff, 2),
+                "link": True,
+                "heatmap_floors": [],
+                "notes": "",
+            }
+            errors, warnings = fps.validate_floorplan(fp)
+            if errors:
+                raise ValueError("; ".join(errors))
+            fp = fps.normalize_floorplan(fp)
+            updated = self.set_data(fp, backup_dir=backup_dir)
+            return {"node_id": nid, "already": False, "floorplan": updated,
+                    "rev": fps.floorplan_rev(updated), "warnings": warnings}
+
+    def unpair_node(self, node_id: str, backup_dir: Path | None = None) -> dict[str, Any]:
+        """Explicitly remove a node from the floorplan (the only way one disappears)."""
+        with self.lock:
+            fp = self.get_copy()
+            fp.pop("rev", None)
+            nodes = fp.get("nodes") or {}
+            if node_id not in nodes:
+                raise KeyError(node_id)
+            nodes.pop(node_id)
+            fp["nodes"] = nodes
+            updated = self.set_data(fps.normalize_floorplan(fp), backup_dir=backup_dir)
+            return {"node_id": node_id, "floorplan": updated, "rev": fps.floorplan_rev(updated)}
 
     def canonical_link_pairs(self) -> list[tuple[str, str]]:
         with self.lock:
@@ -1689,6 +1796,17 @@ class ViewerHandler(BaseHTTPRequestHandler):
             fp["rev"] = fps.floorplan_rev(fp)
             self._send_json(fp)
             return
+        if path == "/api/discovery":
+            snap = read_latest_snapshot()
+            fp = FLOORPLAN.get_copy()
+            unpaired = unpaired_live_nodes(snap, fp)
+            self._send_json({
+                "unpaired": unpaired,
+                "unpaired_count": len(unpaired),
+                "floorplan_nodes": sorted((fp.get("nodes") or {}).keys()),
+                "floors": [{"id": f.get("id"), "name": f.get("name")} for f in (fp.get("floors") or [])],
+            })
+            return
         if path == "/api/record/status":
             self._send_json(RECORDER.status())
             return
@@ -1733,6 +1851,50 @@ class ViewerHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         try:
+            if path == "/api/floorplan/pair":
+                body = self._read_json_body()
+                pairs_before = FLOORPLAN.canonical_link_pairs()
+                try:
+                    res = FLOORPLAN.pair_node(
+                        str(body.get("mac") or ""),
+                        name=body.get("name"),
+                        label=body.get("label"),
+                        node_id=body.get("node_id") or body.get("id"),
+                        floor=body.get("floor"),
+                        x=body.get("x"),
+                        y=body.get("y"),
+                        z_offset_ft=float(body.get("z_offset_ft", 3.0) or 3.0),
+                        kind=str(body.get("kind") or "mesh"),
+                        backup_dir=BASE_DIR / "backups",
+                    )
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                pairs_after = FLOORPLAN.canonical_link_pairs()
+                self._send_json({
+                    "ok": True,
+                    "node_id": res["node_id"],
+                    "already": res["already"],
+                    "floorplan": res["floorplan"],
+                    "rev": res["rev"],
+                    "warnings": res["warnings"],
+                    "models_stale": pairs_before != pairs_after,
+                })
+                return
+            if path == "/api/floorplan/unpair":
+                body = self._read_json_body()
+                node_id = str(body.get("id") or body.get("node_id") or "")
+                if not node_id:
+                    self._send_json({"error": "id is required"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    res = FLOORPLAN.unpair_node(node_id, backup_dir=BASE_DIR / "backups")
+                except KeyError:
+                    self._send_json({"error": "unknown node id " + node_id}, status=HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json({"ok": True, "node_id": node_id,
+                                 "floorplan": res["floorplan"], "rev": res["rev"]})
+                return
             if path == "/api/floorplan/validate":
                 body = self._read_json_body()
                 raw = body.get("floorplan") if isinstance(body.get("floorplan"), dict) else body

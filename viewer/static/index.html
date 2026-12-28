@@ -6,7 +6,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>Spectre-Sense · Wi-Fi CSI sensing viewer</title>
-  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=5" />
   <style>
     .roster-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
     .subj-chip { display: inline-flex; align-items: center; gap: 5px; border: 1.5px solid var(--sc, #64748b); background: rgba(15, 23, 42, 0.6);
@@ -145,6 +145,7 @@
         <aside class="layout-side">
           <div class="layout-section" id="layoutFloorProps"></div>
           <div class="layout-section" id="layoutItemProps"></div>
+          <div class="layout-section" id="layoutDiscovered"></div>
           <div class="layout-section layout-msgs" id="layoutMsgs"></div>
         </aside>
       </div>
@@ -346,6 +347,16 @@
 
       <div class="card">
         <div class="card-head">
+          <h3>Discover nodes</h3>
+          <span class="muted" id="discoveredSummary">—</span>
+        </div>
+        <div class="muted" style="font-size:12px">Nodes the collector can hear that are not on the floorplan yet. <strong>Pair</strong> adds a node permanently — it stays on the map when unplugged or out of range until you delete it in <em>Layout</em>.</div>
+        <div class="layout-field"><label for="discoveredFloor">Place on floor</label><select id="discoveredFloor"></select></div>
+        <div id="discoveredList" class="disc-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
           <h3>Top Active RF Links</h3>
           <span class="muted" id="linksSummary">0 fresh links</span>
         </div>
@@ -392,6 +403,6 @@
     </section>
   </main>
 
-  <script src="/app.js?v=10"></script>
+  <script src="/app.js?v=11"></script>
 </body>
 </html>

@@ -314,3 +314,74 @@ def normalize_floorplan(fp: dict[str, Any]) -> dict[str, Any]:
         nodes[str(nid)] = nn
     out["nodes"] = nodes
     return out
+
+
+def find_node_by_mac(fp: dict[str, Any], mac: str) -> str | None:
+    """Return the floorplan node id whose MAC matches (case-insensitive)."""
+    want = str(mac or "").strip().lower()
+    if not want:
+        return None
+    for nid, n in (fp.get("nodes") or {}).items():
+        if isinstance(n, dict) and str(n.get("mac") or "").strip().lower() == want:
+            return str(nid)
+    return None
+
+
+def sanitize_node_id(name: str, existing: Any = ()) -> str:
+    """Turn a discovered node name into a unique, URL-friendly floorplan node id."""
+    base = re.sub(r"[^a-z0-9_-]+", "-", str(name or "").strip().lower()).strip("-_")
+    base = base[:24] or "node"
+    if not base[0].isalnum():
+        base = "node-" + base
+    used = {str(x) for x in (existing or ())}
+    if base not in used:
+        return base
+    for i in range(2, 1000):
+        cand = "%s-%d" % (base, i)
+        if cand not in used:
+            return cand
+    return base + "-x"
+
+
+def default_floor_id(fp: dict[str, Any]) -> int | None:
+    """Floor with the fewest mesh nodes (ties broken by lowest floor id)."""
+    floors = fp.get("floors") or []
+    if not floors:
+        return None
+    counts: dict[int, int] = {}
+    for f in floors:
+        fid = _num(f.get("id"))
+        if fid is not None:
+            counts[int(fid)] = 0
+    for n in (fp.get("nodes") or {}).values():
+        if not isinstance(n, dict) or str(n.get("kind") or "mesh") != "mesh":
+            continue
+        fid = _num(n.get("floor"))
+        if fid is not None and int(fid) in counts:
+            counts[int(fid)] += 1
+    return sorted(counts.items(), key=lambda kv: (kv[1], kv[0]))[0][0]
+
+
+def free_spot(fp: dict[str, Any], floor_id: int, clearance: float = 1.5) -> tuple[float, float]:
+    """A sensible default (x, y) in ft for a newly paired node on this floor."""
+    fl = next((f for f in (fp.get("floors") or []) if int(_num(f.get("id"), -1) or -1) == int(floor_id)), None)
+    dim = fp.get("dimensions") or {}
+    w = float(_num((fl or {}).get("width_ft"), _num(dim.get("width_ft"), 30.0)) or 30.0)
+    d = float(_num((fl or {}).get("depth_ft"), _num(dim.get("depth_ft"), 20.0)) or 20.0)
+    existing: list[tuple[float, float]] = []
+    for n in (fp.get("nodes") or {}).values():
+        if isinstance(n, dict) and int(_num(n.get("floor"), -1) or -1) == int(floor_id):
+            existing.append((float(_num(n.get("x"), 0.0) or 0.0), float(_num(n.get("y"), 0.0) or 0.0)))
+    fracs = (0.5, 0.35, 0.65, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85)
+    best = (round(w / 2.0, 2), round(d / 2.0, 2))
+    best_d = -1.0
+    for fy in fracs:
+        for fx in fracs:
+            x, y = w * fx, d * fy
+            dist = min((math.hypot(x - ex, y - ey) for ex, ey in existing), default=999.0)
+            if dist >= clearance:
+                return (round(x, 2), round(y, 2))
+            if dist > best_d:
+                best_d = dist
+                best = (round(x, 2), round(y, 2))
+    return best

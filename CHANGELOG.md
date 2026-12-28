@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 - unreleased
+
+* **Node discovery & pairing**: `GET /api/discovery` lists MACs the collector hears
+  that are not on the floorplan; `POST /api/floorplan/pair` adds one (id from the
+  node name, least-populated floor by default, first free spot, idempotent by MAC);
+  `POST /api/floorplan/unpair` removes one explicitly.
+* Viewer: new **Discover nodes** card (floor picker + Pair button) and a
+  *Discovered nodes* box in the Layout editor that pairs into the draft.
+* Paired nodes are part of the floorplan, so they stay on the map while offline
+  and only disappear when explicitly deleted.
+
 ## 0.2.0 - unreleased
 
 * **Layout editor** in the viewer (`Layout` mode): add/delete floors with their
