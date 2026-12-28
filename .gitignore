@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Firmware build output (build with tools/build-firmware.sh)
+firmware/builds/
+firmware/src/*/build/
+*.bin
+*.elf
+*.map
+
+# Runtime data (lives in ~/.local/share/spectre-sense)
+models/
+training/
+*.joblib
+*.jsonl
+
+# Per-install configuration: copy what you need from config/examples/
+config/roster.json
+config/nodes.local.json
+config/dataset_epoch.json
+viewer/floorplan.json
+
+# Local logs
+*.log

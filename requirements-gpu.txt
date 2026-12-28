@@ -1,0 +1,5 @@
+# Optional GPU training (PyTorch), used by tools/spectre-sense-unified-train.py.
+# The pinned wheel below supports CUDA 12.4 and Pascal (sm_61).
+# Prefer a build that matches your GPU/CUDA; this is only an example.
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124

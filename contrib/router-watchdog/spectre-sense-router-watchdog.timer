@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Spectre-Sense contributors. License: GNU GPL v3 or later (see LICENSE).
+[Unit]
+Description=Check Spectre-Sense router Wi-Fi radio every 5 minutes
+
+[Timer]
+OnActiveSec=5min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=spectre-sense-router-watchdog.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Spectre-Sense contributors. License: GNU GPL v3 or later (see LICENSE).
+[Unit]
+Description=Spectre-Sense optional router radio watchdog (contrib/router-watchdog)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/spectre-sense/env
+ExecStart=%h/.local/bin/spectre-sense-router-reboot watchdog

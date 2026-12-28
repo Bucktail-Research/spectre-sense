@@ -1,0 +1,455 @@
+{
+  "version": 1,
+  "units": "ft",
+  "dimensions": {
+    "width_ft": 30.0,
+    "depth_ft": 20.0,
+    "floor_height_ft": 9.0
+  },
+  "floors": [
+    {
+      "id": 1,
+      "name": "Floor 1",
+      "subtitle": "Lower level",
+      "z_base": 0.0,
+      "slice_z": 3.5,
+      "walls": [
+        [
+          0,
+          0,
+          30.0,
+          0
+        ],
+        [
+          30.0,
+          0,
+          30.0,
+          20.0
+        ],
+        [
+          30.0,
+          20.0,
+          0,
+          20.0
+        ],
+        [
+          0,
+          20.0,
+          0,
+          0
+        ],
+        [
+          15,
+          0,
+          15,
+          20.0
+        ],
+        [
+          0,
+          10,
+          30.0,
+          10
+        ]
+      ],
+      "doors": [
+        [
+          15,
+          4,
+          15,
+          6.5
+        ],
+        [
+          6,
+          10,
+          8.5,
+          10
+        ],
+        [
+          20,
+          20,
+          22.5,
+          20
+        ]
+      ],
+      "stairs": [
+        {
+          "x": 25.5,
+          "y": 1,
+          "w": 4,
+          "h": 8,
+          "treads": 10,
+          "dir": "vertical",
+          "label": "Stairs"
+        }
+      ],
+      "fixtures": [
+        {
+          "x": 1.5,
+          "y": 1.5,
+          "w": 3,
+          "h": 2,
+          "shape": "rect",
+          "label": ""
+        },
+        {
+          "x": 17,
+          "y": 13,
+          "w": 3,
+          "h": 1.5,
+          "shape": "rect",
+          "label": ""
+        }
+      ],
+      "labels": [
+        {
+          "x": 7.5,
+          "y": 5,
+          "text": "Room A"
+        },
+        {
+          "x": 22.5,
+          "y": 5,
+          "text": "Room B"
+        },
+        {
+          "x": 7.5,
+          "y": 15,
+          "text": "Room C"
+        },
+        {
+          "x": 15.5,
+          "y": 15,
+          "text": "Room D"
+        }
+      ],
+      "width_ft": 30.0,
+      "depth_ft": 20.0
+    },
+    {
+      "id": 2,
+      "name": "Floor 2",
+      "subtitle": "Main level",
+      "z_base": 9.0,
+      "slice_z": 12.5,
+      "walls": [
+        [
+          0,
+          0,
+          30.0,
+          0
+        ],
+        [
+          30.0,
+          0,
+          30.0,
+          20.0
+        ],
+        [
+          30.0,
+          20.0,
+          0,
+          20.0
+        ],
+        [
+          0,
+          20.0,
+          0,
+          0
+        ],
+        [
+          15,
+          0,
+          15,
+          20.0
+        ],
+        [
+          0,
+          10,
+          30.0,
+          10
+        ]
+      ],
+      "doors": [
+        [
+          15,
+          4,
+          15,
+          6.5
+        ],
+        [
+          6,
+          10,
+          8.5,
+          10
+        ],
+        [
+          20,
+          20,
+          22.5,
+          20
+        ]
+      ],
+      "stairs": [
+        {
+          "x": 25.5,
+          "y": 1,
+          "w": 4,
+          "h": 8,
+          "treads": 10,
+          "dir": "vertical",
+          "label": "Stairs"
+        }
+      ],
+      "fixtures": [
+        {
+          "x": 1.5,
+          "y": 1.5,
+          "w": 3,
+          "h": 2,
+          "shape": "rect",
+          "label": ""
+        },
+        {
+          "x": 17,
+          "y": 13,
+          "w": 3,
+          "h": 1.5,
+          "shape": "rect",
+          "label": ""
+        }
+      ],
+      "labels": [
+        {
+          "x": 7.5,
+          "y": 5,
+          "text": "Room A"
+        },
+        {
+          "x": 22.5,
+          "y": 5,
+          "text": "Room B"
+        },
+        {
+          "x": 7.5,
+          "y": 15,
+          "text": "Room C"
+        },
+        {
+          "x": 15.5,
+          "y": 15,
+          "text": "Room D"
+        }
+      ],
+      "width_ft": 30.0,
+      "depth_ft": 20.0
+    },
+    {
+      "id": 3,
+      "name": "Floor 3",
+      "subtitle": "Upper level",
+      "z_base": 18.0,
+      "slice_z": 21.5,
+      "walls": [
+        [
+          0,
+          0,
+          30.0,
+          0
+        ],
+        [
+          30.0,
+          0,
+          30.0,
+          20.0
+        ],
+        [
+          30.0,
+          20.0,
+          0,
+          20.0
+        ],
+        [
+          0,
+          20.0,
+          0,
+          0
+        ],
+        [
+          15,
+          0,
+          15,
+          20.0
+        ],
+        [
+          0,
+          10,
+          30.0,
+          10
+        ]
+      ],
+      "doors": [
+        [
+          15,
+          4,
+          15,
+          6.5
+        ],
+        [
+          6,
+          10,
+          8.5,
+          10
+        ],
+        [
+          20,
+          20,
+          22.5,
+          20
+        ]
+      ],
+      "stairs": [
+        {
+          "x": 25.5,
+          "y": 1,
+          "w": 4,
+          "h": 8,
+          "treads": 10,
+          "dir": "vertical",
+          "label": "Stairs"
+        }
+      ],
+      "fixtures": [
+        {
+          "x": 1.5,
+          "y": 1.5,
+          "w": 3,
+          "h": 2,
+          "shape": "rect",
+          "label": ""
+        },
+        {
+          "x": 17,
+          "y": 13,
+          "w": 3,
+          "h": 1.5,
+          "shape": "rect",
+          "label": ""
+        }
+      ],
+      "labels": [
+        {
+          "x": 7.5,
+          "y": 5,
+          "text": "Room A"
+        },
+        {
+          "x": 22.5,
+          "y": 5,
+          "text": "Room B"
+        },
+        {
+          "x": 7.5,
+          "y": 15,
+          "text": "Room C"
+        },
+        {
+          "x": 15.5,
+          "y": 15,
+          "text": "Room D"
+        }
+      ],
+      "width_ft": 30.0,
+      "depth_ft": 20.0
+    }
+  ],
+  "nodes": {
+    "node-1": {
+      "id": "node-1",
+      "label": "Node 1",
+      "mac": "02:00:00:00:00:01",
+      "kind": "mesh",
+      "floor": 1,
+      "x": 5.0,
+      "y": 5.0,
+      "z": 3.0,
+      "z_offset_ft": 3.0,
+      "link": true,
+      "heatmap_floors": [],
+      "notes": "Example placement - edit me"
+    },
+    "node-2": {
+      "id": "node-2",
+      "label": "Node 2",
+      "mac": "02:00:00:00:00:02",
+      "kind": "mesh",
+      "floor": 2,
+      "x": 5.0,
+      "y": 5.0,
+      "z": 12.0,
+      "z_offset_ft": 3.0,
+      "link": true,
+      "heatmap_floors": [],
+      "notes": "Example placement - edit me"
+    },
+    "node-3": {
+      "id": "node-3",
+      "label": "Node 3",
+      "mac": "02:00:00:00:00:03",
+      "kind": "mesh",
+      "floor": 2,
+      "x": 25.0,
+      "y": 15.0,
+      "z": 12.0,
+      "z_offset_ft": 3.0,
+      "link": true,
+      "heatmap_floors": [],
+      "notes": "Example placement - edit me"
+    },
+    "node-4": {
+      "id": "node-4",
+      "label": "Node 4",
+      "mac": "02:00:00:00:00:04",
+      "kind": "mesh",
+      "floor": 2,
+      "x": 5.0,
+      "y": 15.0,
+      "z": 12.0,
+      "z_offset_ft": 3.0,
+      "link": true,
+      "heatmap_floors": [],
+      "notes": "Example placement - edit me"
+    },
+    "node-5": {
+      "id": "node-5",
+      "label": "Node 5",
+      "mac": "02:00:00:00:00:05",
+      "kind": "mesh",
+      "floor": 3,
+      "x": 15.0,
+      "y": 10.0,
+      "z": 21.0,
+      "z_offset_ft": 3.0,
+      "link": true,
+      "heatmap_floors": [],
+      "notes": "Example placement - edit me"
+    },
+    "ap-1": {
+      "id": "ap-1",
+      "label": "AP 1",
+      "mac": "02:00:00:00:00:06",
+      "kind": "ap",
+      "floor": 3,
+      "x": 27.0,
+      "y": 5.0,
+      "z": 20.0,
+      "z_offset_ft": 2.0,
+      "link": true,
+      "heatmap_floors": [],
+      "notes": "Example placement - edit me"
+    }
+  },
+  "orientation": {
+    "top_wall_bearing_deg": 0,
+    "note": "Example layout: drawing top is north."
+  }
+}

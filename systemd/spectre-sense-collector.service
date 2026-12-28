@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Spectre-Sense contributors. License: GNU GPL v3 or later (see LICENSE).
+[Unit]
+Description=Spectre-Sense UDP collector (default UDP 41235)
+After=network-online.target
+
+[Service]
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-%h/.config/spectre-sense/env
+ExecStart=/usr/bin/python3 %h/.local/bin/spectre-sense-collector.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

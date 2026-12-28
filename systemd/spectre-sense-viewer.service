@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Spectre-Sense contributors. License: GNU GPL v3 or later (see LICENSE).
+[Unit]
+Description=Spectre-Sense viewer, live inference and training recorder (port 8090)
+After=network-online.target spectre-sense-collector.service
+Wants=spectre-sense-collector.service
+
+[Service]
+Environment=PYTHONUNBUFFERED=1
+Environment=SPECTRE_HOST=0.0.0.0
+Environment=SPECTRE_PORT=8090
+EnvironmentFile=-%h/.config/spectre-sense/env
+Type=simple
+WorkingDirectory=%h/.local/share/spectre-sense/viewer
+ExecStart=%h/.local/share/spectre-sense/venv/bin/python3 %h/.local/share/spectre-sense/viewer/server.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

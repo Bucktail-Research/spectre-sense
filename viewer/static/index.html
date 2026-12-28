@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Spectre-Sense contributors. License: GNU GPL v3 or later (see LICENSE). NO WARRANTY. Attribution: NOTICE.md. -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Spectre-Sense · Wi-Fi CSI sensing viewer</title>
+  <link rel="stylesheet" href="/styles.css?v=3" />
+  <style>
+    .roster-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+    .subj-chip { display: inline-flex; align-items: center; gap: 5px; border: 1.5px solid var(--sc, #64748b); background: rgba(15, 23, 42, 0.6);
+      color: #e2e8f0; border-radius: 999px; padding: 4px 10px; font-size: 12.5px; cursor: pointer; }
+    .subj-chip.staged { box-shadow: inset 0 0 0 1px var(--sc, #64748b); }
+    .subj-chip.active { background: var(--sc, #64748b); color: #0b1120; font-weight: 700; }
+    .subj-chip .dot-staged { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; display: none; }
+    .subj-chip.staged .dot-staged { display: inline-block; }
+    .roster-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: .06em; margin-top: 6px; }
+    .extra-person-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 4px; padding: 7px 9px;
+      border: 1px dashed #334155; border-radius: 8px; background: rgba(15, 23, 42, 0.45); }
+    .extra-person-row label { font-size: 12px; color: #cbd5e1; white-space: nowrap; }
+    .extra-person-row input { flex: 1 1 170px; min-width: 130px; background: #0f172a; color: #e2e8f0;
+      border: 1px solid #334155; border-radius: 6px; padding: 4px 7px; font-size: 12.5px; }
+    .extra-person-row select { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px;
+      padding: 4px 6px; font-size: 12.5px; }
+    .age-tag { font-size: 10px; color: #94a3b8; opacity: .9; }
+    .ent-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+    .staged-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+    .staged-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; background: rgba(30, 41, 59, 0.55);
+      border-left: 4px solid var(--sc, #64748b); font-size: 12.5px; cursor: pointer; }
+    .staged-row.sel { outline: 1.5px solid var(--sc, #94a3b8); }
+    .staged-row .grow { flex: 1; }
+    .staged-row select { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 2px 4px; }
+    .staged-row button { padding: 2px 7px; font-size: 12px; }
+    .entity-editor { border: 1.5px solid #a78bfa; border-radius: 10px; padding: 8px 10px; margin: 8px 0; background: rgba(88, 28, 135, 0.14); }
+    .entity-editor h4 { margin: 0 0 4px; font-size: 13.5px; color: #ddd6fe; }
+    .hint-line { font-size: 12px; color: #cbd5e1; margin: 4px 0; }
+    .ai-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin: 8px 0; }
+    .ai-metric { background: rgba(30, 41, 59, 0.55); border-radius: 8px; padding: 6px 8px; }
+    .ai-metric .k { font-size: 10.5px; color: #94a3b8; text-transform: uppercase; letter-spacing: .05em; }
+    .ai-metric .v { font-size: 15px; font-weight: 700; color: #f1f5f9; }
+    .head-chip { display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 999px; margin: 2px; background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .head-chip.off { background: rgba(148, 163, 184, 0.14); color: #94a3b8; }
+    .ai-tips { margin: 6px 0 0 16px; padding: 0; font-size: 12.5px; color: #cbd5e1; }
+    .ai-live { font-size: 14px; margin: 6px 0; padding: 6px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.7); border: 1px solid #334155; }
+    .btn-train { background: #7c3aed; border-color: #8b5cf6; color: #fff; font-weight: 700; padding: 9px 18px; font-size: 14px; }
+    .btn-train:disabled { opacity: .55; cursor: default; }
+    .train-log { max-height: 120px; overflow: auto; font: 11px monospace; color: #94a3b8; background: rgba(2, 6, 23, 0.6); border-radius: 6px; padding: 6px; margin-top: 6px; white-space: pre-wrap; }
+    .sess-actions { display: flex; gap: 4px; }
+    .ai-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" id="liveDot"></span>
+      <div>
+        <h1>Spectre-Sense Viewer</h1>
+        <div class="subline" id="collectorStatus">Connecting to collector…</div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="seg-group" role="group" aria-label="View mode">
+        <button class="seg-btn active" data-view="2d">2D Floors</button>
+        <button class="seg-btn" data-view="3d">3D Stack</button>
+      </div>
+
+      <div class="seg-group" role="group" aria-label="Interaction mode">
+        <button class="seg-btn active" data-mode="view">View</button>
+        <button class="seg-btn" data-mode="record">Record Pin</button>
+        <button class="seg-btn" data-mode="edit">Edit Nodes</button>
+      </div>
+
+      <div class="toggles">
+        <label class="chk"><input type="checkbox" id="chkLinks" checked /> Links</label>
+        <label class="chk"><input type="checkbox" id="chkLabels" checked /> Labels</label>
+        <label class="chk"><input type="checkbox" id="chkPins" checked /> Pins</label>
+      </div>
+
+      <div class="gain-wrap">
+        <label for="gainSlider">Gain <span id="gainVal">1.2×</span></label>
+        <input type="range" id="gainSlider" min="0.4" max="3.5" step="0.1" value="1.2" />
+      </div>
+      <div class="muted" style="font-size:11px;align-self:center;white-space:nowrap">Heat = suspicion (dark → red) · dots ≥55% confidence (±8 ft)</div>
+    </div>
+  </header>
+
+  <div class="mode-banner hidden" id="editBanner">
+    <div class="banner-text">
+      <strong>Edit Nodes Mode:</strong> Drag any node pin on its floorplan to reposition it, or adjust height (ft above floor) below.
+    </div>
+    <div class="edit-z-row" id="editZRow"></div>
+    <div class="banner-actions">
+      <button class="btn btn-primary" id="btnSaveNodes">Save Positions</button>
+      <button class="btn btn-ghost" id="btnCancelEdit">Cancel</button>
+    </div>
+  </div>
+
+  <div class="mode-banner record-hint hidden" id="recordBanner">
+    <div class="banner-text">
+      <strong>Record Pin Mode:</strong> Pick a subject chip (configure your own roster in <code>config/roster.json</code>) and an activity below, then tap a floor to drop their <em>Start</em> pin. For <em>walking</em> (or after <em>Set End Pin</em>) the next tap sets their <em>End</em> pin. Add as many subjects as you like, then hit <em>Start Recording</em>.
+    </div>
+  </div>
+
+  <main class="main-wrap">
+    <!-- 2D Side-by-Side Floorplans -->
+    <section class="floors-grid" id="view2d">
+      <div class="floor-card" data-floor="2">
+        <div class="floor-head">
+          <div>
+            <h2>Floor 2 <span class="muted">Main Floor · z=9–18 ft</span></h2>
+          </div>
+          <span class="peak-pill" id="peak2">Peak 0.00</span>
+        </div>
+        <div class="canvas-box">
+          <canvas id="canvasF2"></canvas>
+        </div>
+      </div>
+
+      <div class="floor-card" data-floor="3">
+        <div class="floor-head">
+          <div>
+            <h2>Floor 3 <span class="muted">Upstairs · z=18–27 ft</span></h2>
+          </div>
+          <span class="peak-pill" id="peak3">Peak 0.00</span>
+        </div>
+        <div class="canvas-box">
+          <canvas id="canvasF3"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3D Stack View -->
+    <section class="stack3d-card hidden" id="view3d">
+      <div class="floor-head">
+        <div>
+          <h2>3D Stacked House View <span class="muted">Drag to orbit · Scroll to zoom</span></h2>
+        </div>
+        <div class="stack3d-controls">
+          <button class="btn btn-sm btn-ghost" id="btnZoomIn">+</button>
+          <button class="btn btn-sm btn-ghost" id="btnZoomOut">−</button>
+          <button class="btn btn-sm btn-ghost" id="btnReset3d">Reset</button>
+        </div>
+      </div>
+      <div class="canvas3d-box">
+        <canvas id="canvas3d"></canvas>
+      </div>
+    </section>
+
+    <!-- Training Data Recorder & Exports -->
+    <section class="panels-grid recorder-sessions-stack">
+      <div class="card">
+        <div class="card-head">
+          <h3>Labeled Training Data Recorder</h3>
+          <label class="chk empty-toggle">
+            <input type="checkbox" id="chkEmptyHouse" /> Empty House (present=0)
+          </label>
+        </div>
+
+        <div class="guided-panel" id="guidedPanel">
+          <div class="guided-head">
+            <strong>🎯 Guided Spatial Targets</strong>
+            <span class="muted" id="guidedStatus">Ready · 6 ft grid on Floors 2 &amp; 3</span>
+          </div>
+          <div class="guided-actions">
+            <button class="btn btn-primary" id="btnGuidedStart">🎯 Start Guided Targets</button>
+            <button class="btn btn-record hidden" id="btnGuidedRec">● Record Current Target (15s)</button>
+            <button class="btn btn-ghost hidden" id="btnGuidedSkip">⏭ Skip Target</button>
+            <button class="btn btn-ghost hidden" id="btnGuidedStop">✕ End Guided</button>
+          </div>
+          <div class="guided-note" id="guidedNote">
+            Targets appear on the map. Walk to the bright target, press <strong>Record Current Target</strong>,
+            and the next target appears automatically. Skip any spot you can’t reach. Label only yourself
+            (standing); roaming cat motion is treated as unlabelled noise.
+          </div>
+        </div>
+
+        <div class="entity-editor hidden" id="entityEditor">
+          <h4 id="editorTitle">Edit entities</h4>
+          <div class="hint-line">Add or fix who was where: pick a subject chip (or add an extra Adult/Child person above), tap the floor to place/move their Start pin, use <em>Set End Pin</em> if they moved. Then <strong>Save Entities</strong>.</div>
+          <div class="ent-tools">
+            <button class="btn btn-primary btn-sm" id="btnSaveEntities">💾 Save Entities</button>
+            <button class="btn btn-ghost btn-sm" id="btnCancelEntities">Close</button>
+            <label class="chk"><input type="checkbox" id="chkEditorEmpty" /> This was an Empty House session</label>
+          </div>
+        </div>
+
+        <div class="roster-label">Subjects — click one, choose activity, then tap a floor</div>
+        <div class="roster-chips" id="rosterChips"></div>
+        <div class="extra-person-row">
+          <label for="inpExtraName">＋ Extra person</label>
+          <input type="text" id="inpExtraName" maxlength="40" placeholder="Name (optional)" />
+          <select id="selExtraAge" aria-label="Age group">
+            <option value="adult">Adult</option>
+            <option value="child">Child</option>
+          </select>
+          <button class="btn btn-primary btn-sm" id="btnAddExtraPerson" type="button">Add person</button>
+        </div>
+        <div class="hint-line">For someone not in the roster: choose Adult/Child, optionally enter a name (blank auto-names them), then click <strong>Add person</strong> and place their pin. Extra people are saved with the training session.</div>
+
+        <div class="target-readout" id="targetReadout">
+          No subjects staged — click a subject chip, switch to <strong>Record Pin</strong> mode and tap a floorplan, or check <strong>Empty House</strong>.
+        </div>
+
+        <div class="staged-list" id="stagedList"></div>
+        <div class="ent-tools">
+          <button class="btn btn-ghost btn-sm" id="btnSetEnd">⇢ Set End Pin for selected</button>
+          <button class="btn btn-ghost btn-sm" id="btnClearEnd">✕ Remove End Pin</button>
+          <button class="btn btn-ghost btn-sm" id="btnClearPins">Clear Pins</button>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label>Activity</label>
+            <div class="pill-group" id="activityGroup">
+              <button class="pill active" data-val="standing">standing</button>
+              <button class="pill" data-val="walking">walking</button>
+              <button class="pill" data-val="sitting">sitting</button>
+              <button class="pill" data-val="laying_down">laying down</button>
+              <button class="pill" data-val="empty">empty</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Duration</label>
+            <div class="pill-group" id="durationGroup">
+              <button class="pill" data-val="10">10s</button>
+              <button class="pill active" data-val="15">15s</button>
+              <button class="pill" data-val="20">20s</button>
+              <button class="pill" data-val="30">30s</button>
+              <button class="pill" data-val="60">60s</button>
+              <button class="pill" data-val="120">2m</button>
+              <button class="pill" data-val="180">3m</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="inpRoom">Room (optional)</label>
+            <input type="text" id="inpRoom" placeholder="e.g. Kitchen, Living Room, Hall" />
+          </div>
+          <div class="field">
+            <label for="inpNote">Note (optional)</label>
+            <input type="text" id="inpNote" placeholder="e.g. facing north, pacing" />
+          </div>
+          <div class="field field-sm">
+            <label for="inpZOffset">Z offset (ft, selected)</label>
+            <input type="number" id="inpZOffset" min="0" max="8.5" step="0.1" value="3.5" />
+          </div>
+        </div>
+
+        <div class="rec-actions">
+          <button class="btn btn-record" id="btnStartRec">● Start Recording (2s countdown)</button>
+          <button class="btn btn-danger hidden" id="btnStopRec">■ Stop &amp; Save</button>
+          <button class="btn btn-ghost hidden" id="btnDiscardRec">Discard</button>
+        </div>
+
+        <div class="rec-progress hidden" id="recProgressWrap">
+          <div class="rec-progress-head">
+            <span id="recStateText">Countdown…</span>
+            <span id="recFramesText">0 frames</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="recProgressFill"></div>
+          </div>
+        </div>
+        <div class="toast hidden" id="recToast"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Recorded Sessions &amp; ML Exports</h3>
+          <span class="muted" id="sessionSummary">0 sessions · 0 frames</span>
+        </div>
+
+        <div class="export-bar">
+          <a class="btn btn-primary" href="/api/export/bundle.zip" download>⬇ ML Bundle (.zip)</a>
+          <a class="btn btn-ghost" href="/api/export/csv" download>CSV</a>
+          <a class="btn btn-ghost" href="/api/export/jsonl" download>JSONL</a>
+          <a class="btn btn-ghost" href="/api/floorplan" target="_blank">Floorplan JSON</a>
+        </div>
+
+        <div class="sessions-list" id="sessionsList">
+          <div class="empty-msg">No training sessions recorded yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Nodes & Active Links -->
+    <section class="panels-grid">
+      <div class="card">
+        <div class="card-head">
+          <h3>Mesh Nodes &amp; AP Anchor</h3>
+          <span class="muted" id="nodesSummary">0 / 6 online</span>
+        </div>
+        <div class="nodes-grid" id="nodesGrid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>Top Active RF Links</h3>
+          <span class="muted" id="linksSummary">0 fresh links</span>
+        </div>
+        <div class="links-table-wrap">
+          <table class="links-table">
+            <thead>
+              <tr>
+                <th>Link (RX ← TX)</th>
+                <th>RSSI</th>
+                <th>FPS</th>
+                <th>Excess</th>
+                <th>Motion</th>
+              </tr>
+            </thead>
+            <tbody id="linksTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI Model & Live Tracker (bottom, after all floor maps and data tools) -->
+    <section class="panels-grid" id="aiSection">
+      <div class="card" style="grid-column: 1 / -1;">
+        <div class="card-head">
+          <h3>🤖 AI Model &amp; Live Tracker</h3>
+          <span class="muted" id="aiStatusText">Checking model…</span>
+        </div>
+        <div class="ai-row">
+          <button class="btn btn-train" id="btnTrainModel">⚡ Train Both Models</button>
+          <label class="chk"><input type="checkbox" id="chkAiTracker" checked /> AI Tracker overlay (2D + 3D)</label>
+          <label class="chk">Unknown below <input type="number" id="inpUnknownThr" min="0" max="0.99" step="0.05" value="0.55" style="width:60px" /> confidence</label>
+          <button class="btn btn-ghost btn-sm" id="btnSaveThr">Save</button>
+        </div>
+        <div class="rec-progress hidden" id="trainProgressWrap">
+          <div class="rec-progress-head"><span id="trainStageText">Training…</span><span id="trainPctText">0%</span></div>
+          <div class="progress-track"><div class="progress-fill" id="trainProgressFill"></div></div>
+        </div>
+        <div class="ai-live" id="aiLiveText">No model yet — record sessions, then hit <strong>Train Model</strong>.</div>
+        <div class="ai-grid" id="aiMetrics"></div>
+        <div id="aiHeads"></div>
+        <ul class="ai-tips" id="aiTips"></ul>
+        <div class="train-log hidden" id="trainLog"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js?v=9"></script>
+</body>
+</html>

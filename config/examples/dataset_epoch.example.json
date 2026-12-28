@@ -1,0 +1,11 @@
+{
+  "name": "fresnel-ray-unified",
+  "fresnel_ray_unified_at": "2026-12-22T11:13:00-05:00",
+  "cutoff_epoch": 1797955980,
+  "feature_version": 4,
+  "baseline_policy": "current",
+  "require_fresh_empty": true,
+  "allow_precutoff_empty_calibration": true,
+  "precutoff_empty_calibration_min_links": 49,
+  "notes": "Keep training data recorded at/after the Fresnel/ray geometry implementation. Exclude the old Empty House baseline and earlier occupied sessions. Prefer a fresh post-cutoff Empty House; only if none has CSI links, allow a full-link pre-cutoff Empty House for calibration only (never for training frames)."
+}

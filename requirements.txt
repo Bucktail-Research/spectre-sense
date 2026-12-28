@@ -1,0 +1,7 @@
+# Spectre-Sense — PC stack (viewer, collector, trainers).
+# Tested with Python 3.10+. GPU training is optional: see requirements-gpu.txt.
+numpy>=2.0
+scipy>=1.13
+scikit-learn>=1.5
+lightgbm>=4.4
+joblib>=1.4

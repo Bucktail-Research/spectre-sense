@@ -1,0 +1,184 @@
+# Spectre-Sense
+
+Wi-Fi **CSI sensing mesh**: a handful of ESP32 nodes measure how the 2.4 GHz radio
+channel between them changes, and a PC turns those changes into **presence, coarse
+location, posture** and (optionally) **identity**.
+
+No cameras, no microphones, no wearables — just channel state information (CSI)
+collected between nodes that already talk to each other over Wi-Fi.
+
+> Informed by [Fresnel Guard](https://github.com/adriancubasalvarez/fresnel-guard)
+> by @Adriancubas1980 — see [`NOTICE.md`](NOTICE.md). No code from it is included.
+
+**Licence:** code [GPL-3.0-or-later](LICENSE), documentation/examples
+[CC BY-NC-SA 4.0](LICENSE-DOCS.md). See [Licence](#licence) below.
+
+---
+
+## Status
+
+Research-grade, early. Tested with a mix of classic ESP32, ESP32-S3 and
+XIAO ESP32-S3 nodes and a Linux PC running the viewer. Expect to tune it for
+your own home.
+
+## How it works (in one minute)
+
+1. **Firmware** (`firmware/src/spectre-sense/spectre-sense.ino`): each node joins
+   your Wi-Fi, probes the other nodes with ESP-NOW and the access point with
+   pings, and turns the CSI of every link into a compact binary UDP snapshot
+   (`CSM3`, 10 Hz — see [`firmware/PROTOCOL.md`](firmware/PROTOCOL.md)).
+2. **Collector** (`collector/spectre-sense-collector.py`): listens on UDP 41235
+   and maintains `latest.json` (per-node, per-link statistics).
+3. **Viewer / recorder / server** (`viewer/server.py`): serves the web UI on
+   port 8090, records labelled sessions, runs inference, and starts training.
+4. **Models**: a feature pipeline (`viewer/csi_features.py`), a geometric prior
+   from the floorplan (`viewer/geometry.py`: first-Fresnel-zone kernels and
+   image-source reflections) and learned tomography (`viewer/geo_model.py`).
+   Trainers: `trainer/spectre-sense-train.py` (legacy heads) and
+   `tools/spectre-sense-geo-train.py` (geometry model).
+
+Physics in one line: a body (mostly water) blocks the first Fresnel zone between
+an RX/TX pair, so amplitude drops when someone crosses that line, while nearby
+motion mostly changes the *pattern* across subcarriers.
+
+## Hardware
+
+| Role | What |
+|---|---|
+| Nodes (3+) | Classic ESP32 DevKit, ESP32-S3 DevKitC-1 / Heltec V3, Seeed XIAO ESP32-S3 |
+| AP | any 2.4 GHz access point you control (20 MHz channel, WPA2) |
+| PC | Linux, Python 3.10+; GPU optional (PyTorch, see `requirements-gpu.txt`) |
+
+Nodes must be able to associate to the same AP so they can exchange ESP-NOW
+frames and ping the gateway. Put at least 3 nodes per floor you want to watch.
+
+## Quick start
+
+### 1. Build the firmware
+
+Requires `arduino-cli` with the ESP32 Arduino core 3.x (see `tools/build-firmware.sh`).
+
+```bash
+./tools/build-firmware.sh
+# -> firmware/builds/vX.Y/spectre-sense-{esp32,s3,xiao}-vX.Y.Z-{ota,merged}.bin
+```
+
+`-merged.bin` is for flashing a blank board over USB (`esptool write_flash 0x0 merged.bin`
+on ESP32-S3/C3 — see the script), `-ota.bin` is what `tools/push-ota.py` uploads.
+
+### 2. Provision each node
+
+Over USB serial at 115200 baud (JSON replies):
+
+```
+WIFI <ssid>\t<password>
+NAME node-2
+DEST <pc-ip> 41235
+STATUS
+```
+
+Or over HTTP: `curl -X POST http://<node>:8080/config -d 'ssid=...&pass=...&dest_ip=...&dest_port=41235'`.
+Settings persist in NVS; OTA updates keep them.
+
+### 3. Install the PC stack
+
+```bash
+./tools/install-pc.sh          # copies code to ~/.local/share/spectre-sense,
+                               # creates the venv, installs requirements + user services
+```
+
+Viewer: <http://localhost:8090>. Logs: `journalctl --user -u spectre-sense-viewer -f`.
+
+### 4. Describe your rooms
+
+The floorplan is JSON in feet (the UI displays and accepts either unit). Start
+from the example and edit it — or use the layout editor in the viewer once you
+have it open:
+
+```bash
+cp config/examples/floorplan.example.json viewer/floorplan.json
+cp config/examples/roster.example.json  config/roster.json   # optional: your people/pets
+```
+
+Each floor has `walls`, `doors`, `stairs`, `fixtures`, `labels`, and `nodes`
+carry `floor`, `x`, `y`, `z` (plus `mac` so live telemetry maps onto them).
+
+### 5. Record and train
+
+1. **Empty House**: 2–3 minutes with nobody moving (this is the per-link
+   calibration baseline).
+2. **Single-entity sessions**: stand / sit / lie at spots for 20–30 s each.
+3. Press **Train Both Models** in the viewer (or run the trainers from the CLI).
+
+Models and sessions stay in `~/.local/share/spectre-sense/{models,training}` —
+never commit them.
+
+### 6. Firmware updates over the air
+
+```bash
+./tools/push-ota.py --list        # nodes seen by the collector
+./tools/push-ota.py node-3        # canary, then the rest
+./tools/push-ota.py --all
+```
+
+The target version is read from `firmware/version.h`; the per-board variant is
+taken from the node's `/status` (`board`).
+
+## Configuration
+
+All paths are resolved by `viewer/spectre_paths.py` and can be overridden:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SPECTRE_BASE_DIR` | `~/.local/share/spectre-sense` | runtime data: `latest.json`, `models/`, `training/` |
+| `SPECTRE_CONFIG_DIR` | `~/.config/spectre-sense` | per-user config (`roster.json`, optional `env`) |
+| `SPECTRE_FLOORPLAN` | `<viewer>/floorplan.json` | floorplan JSON |
+| `SPECTRE_ROSTER` | `<config>/roster.json` | subject roster (falls back to `config/examples/roster.example.json`) |
+| `SPECTRE_HOST` / `SPECTRE_PORT` | `0.0.0.0` / `8090` | viewer bind address |
+| `SPECTRE_VIEWER_DIR` | auto | where the viewer/model code lives |
+
+Per-install files that must never be committed: `viewer/floorplan.json`,
+`config/roster.json`, `config/nodes.local.json`, recordings and models.
+
+## Repository layout
+
+```
+firmware/        ESP32 sketch (src/spectre-sense), version.h, PROTOCOL.md
+collector/       UDP -> latest.json collector
+viewer/          web UI (static/) + features, geometry, models, HTTP server
+trainer/         legacy feature-v3 trainer
+tools/           build firmware, push OTA, train geometry/unified, eval, install, lints
+contrib/         optional site-specific helpers (router watchdog)
+config/examples/ example floorplan, roster, dataset epoch
+systemd/         user units for collector + viewer
+```
+
+## Checks
+
+```bash
+python3 tools/check_spdx.py          # licence headers on every code file
+python3 tools/check_privacy.py       # no personal data / MACs / paths in the tree
+python3 -m py_compile viewer/*.py collector/*.py trainer/*.py tools/*.py
+python3 viewer/geometry.py --floorplan config/examples/floorplan.example.json --selftest
+```
+
+## Known limits
+
+* Single-antenna 2.4 GHz HT20 **amplitude** CSI only — no phase, AoA, ToF or MIMO;
+  the ray/Fresnel model is a geometric prior, not full-wave simulation.
+* Presence/location need several nodes per floor (≥3) and vary with reflections,
+  so recalibrate when you move a node.
+* Nodes and the viewer have **no authentication**; run them on a trusted LAN.
+* It is a hobby/research tool, not a security product.
+
+## Licence
+
+* **Code** — GNU GPL v3.0 or later: [`LICENSE`](LICENSE). You may use, modify and
+  redistribute it, including commercially, but derivatives must stay open under
+  the same licence and keep the notices.
+* **Docs, diagrams, example configs/data** — CC BY-NC-SA 4.0: [`LICENSE-DOCS.md`](LICENSE-DOCS.md).
+* **Attribution** — [`NOTICE.md`](NOTICE.md) (Fresnel Guard credit; GPL-3.0 §7(b)
+  attribution term that must be preserved in copies and forks).
+* **Third-party components** — [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+* **Name** — [`TRADEMARK.md`](TRADEMARK.md).
+* **Contributing** — [`CONTRIBUTING.md`](CONTRIBUTING.md) (DCO sign-off, inbound = outbound, no CLA).
