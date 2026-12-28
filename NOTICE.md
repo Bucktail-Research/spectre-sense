@@ -1,7 +1,7 @@
 # NOTICE
 
 **Spectre-Sense** — Wi-Fi CSI sensing mesh for presence, coarse location, posture
-and (optional) identity. Copyright (C) 2026 Spectre-Sense contributors.
+and (optional) identity. Copyright (C) 2026 StrangePelaton and Spectre-Sense contributors.
 
 * Code: GNU General Public License v3.0 or later (`GPL-3.0-or-later`) — see `LICENSE`.
 * Documentation, diagrams, example configurations and sample data: CC BY-NC-SA 4.0 — see `LICENSE-DOCS.md`.

@@ -43,7 +43,7 @@ ALLOW: list[tuple[str, str, str]] = [
 ]
 
 # Placeholder MACs used by the example floorplan (locally administered, obviously fake).
-PLACEHOLDER_MAC = re.compile(r"^02:00:00:00:00:\d\d$")
+PLACEHOLDER_MAC = re.compile(r"^(02:00:00:00:00:\d\d|aa:bb:cc:dd:ee:ff)$")  # example/placeholder MACs
 
 
 def _iter_files() -> list[Path]:

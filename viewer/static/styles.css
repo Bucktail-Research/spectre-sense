@@ -548,3 +548,71 @@ body {
   height: 100%;
   background: linear-gradient(90deg, #38bdf8, #f59e0b, #ef4444);
 }
+
+/* ---- Layout / floorplan editor ---- */
+.layout-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.layout-card > .floor-head { padding: 12px 14px 8px; }
+.layout-actions { display: flex; gap: 6px; }
+.layout-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.layout-toolbar select {
+  background: #0f172a;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.layout-sep { width: 1px; height: 18px; background: var(--border); display: inline-block; }
+.layout-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 12px;
+  padding: 12px 14px 14px;
+}
+@media (max-width: 980px) { .layout-body { grid-template-columns: 1fr; } }
+.layout-canvas-box {
+  height: 540px;
+  aspect-ratio: auto;
+  cursor: crosshair;
+}
+.layout-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.layout-section {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.layout-section h4 { margin: 0 0 6px; font-size: 12.5px; color: var(--text); }
+.layout-field { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+.layout-field label { flex: 0 0 118px; color: var(--muted); font-size: 11.5px; }
+.layout-field input, .layout-field select {
+  flex: 1;
+  min-width: 0;
+  background: #0f172a;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3px 5px;
+  font-size: 12px;
+}
+.layout-msgs ul { margin: 0; padding-left: 16px; }
+.layout-msgs li { margin: 2px 0; }
+.layout-msgs li.err { color: #fca5a5; }
+.layout-msgs li.warn { color: #fcd34d; }

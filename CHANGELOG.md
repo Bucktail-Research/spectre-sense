@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0 - unreleased
+
+* **Layout editor** in the viewer (`Layout` mode): add/delete floors with their
+  dimensions, draw rooms (rectangles that maintain their walls and label), draw
+  walls/doors, place and drag nodes in x/y/z, switch the whole editor between
+  feet and metres, choose grid spacing + snap.
+* `viewer/floorplan_schema.py`: floorplan validation, normalisation and a
+  revision hash; `PUT /api/floorplan` saves atomically with a backup in
+  `<BASE>/backups/`, rejects stale revisions (409) and invalid layouts (400),
+  and flags when the node set changed (`models_stale`).
+* `POST /api/floorplan/validate` and `rev` in `GET /api/floorplan`.
+* Unit tests: `tests/test_floorplan_schema.py`.
+
 ## 0.1.0 — unreleased
 
 * First public cut of the project as **Spectre-Sense** (previously a private

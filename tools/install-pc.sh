@@ -35,7 +35,7 @@ fi
 mkdir -p "$VIEW/static" "$BASE/training" "$BASE/models" "$BASE/config/examples" "$BIN" "$CFG"
 cp "$REPO/viewer/server.py" "$REPO/viewer/csi_features.py" "$REPO/viewer/geometry.py" \
    "$REPO/viewer/geo_model.py" "$REPO/viewer/dataset_epoch.py" "$REPO/viewer/torch_unified.py" \
-   "$REPO/viewer/unified_dataset.py" "$REPO/viewer/spectre_paths.py" "$VIEW/"
+   "$REPO/viewer/unified_dataset.py" "$REPO/viewer/spectre_paths.py" "$REPO/viewer/floorplan_schema.py" "$VIEW/"
 [ -f "$VIEW/floorplan.json" ] || cp "$REPO/config/examples/floorplan.example.json" "$VIEW/floorplan.json"
 cp -a "$REPO/viewer/static/." "$VIEW/static/"
 cp -a "$REPO/config/examples/." "$BASE/config/examples/"

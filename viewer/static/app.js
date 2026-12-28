@@ -606,6 +606,9 @@
     if (state.mode === "edit" && mode !== "edit" && state.draftNodes && state.nodesDirty) {
       if (!window.confirm("You have unsaved node position changes. Discard them?")) return;
     }
+    if (state.mode === "layout" && mode !== "layout" && layout.dirty) {
+      if (!window.confirm("You have unsaved layout changes. Discard them?")) return;
+    }
     state.mode = mode;
     document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
     $("editBanner").classList.toggle("hidden", mode !== "edit");
@@ -619,14 +622,21 @@
       state.draftNodes = null;
       state.draggingNode = null;
     }
+    const lp = $("layoutPanel");
+    if (lp) lp.classList.toggle("hidden", mode !== "layout");
+    const inLayout = mode === "layout";
+    $("view2d").classList.toggle("hidden", inLayout || state.view !== "2d");
+    $("view3d").classList.toggle("hidden", inLayout || state.view !== "3d");
+    if (inLayout && state.floorplan) layoutLoadFromFloorplan();
+    else if (!inLayout) layout.draft = null;
     renderAll();
   }
 
   function setView(view) {
     state.view = view;
     document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("active", b.dataset.view === view));
-    $("view2d").classList.toggle("hidden", view !== "2d");
-    $("view3d").classList.toggle("hidden", view !== "3d");
+    $("view2d").classList.toggle("hidden", view !== "2d" || state.mode === "layout");
+    $("view3d").classList.toggle("hidden", view !== "3d" || state.mode === "layout");
     renderAll();
   }
 
@@ -1518,6 +1528,7 @@
 
   function renderAll() {
     if (!state.floorplan) return;
+    if (layoutActive()) { drawLayout(); return; }
     if (state.view === "2d") {
       SHOWN_FLOORS.forEach(drawFloor2D);
     } else {
@@ -2276,11 +2287,785 @@
     }
   }
 
+  // =====================================================================
+  // Layout editor: floors, rooms, walls, doors and node placement
+  // =====================================================================
+  // Storage units are feet; display converts to metres when "metric" is chosen.
+  const FT_PER_M = 3.280839895013123;
+  const GRID_CHOICES = { imperial: [0.5, 1, 2, 5], metric: [0.25, 0.5, 1, 2] };
+  const layout = {
+    draft: null, rev: null, floorId: null, tool: "select",
+    units: "imperial", gridUnit: 1, snap: true,
+    sel: null, drag: null, pending: null, hover: null, dirty: false,
+    msgs: { errors: [], warnings: [] }
+  };
+
+  function layoutActive() { return state.mode === "layout" && !!layout.draft; }
+  function luToDisp(ft) { return layout.units === "metric" ? ft / FT_PER_M : ft; }
+  function luToFt(v) { return layout.units === "metric" ? v * FT_PER_M : v; }
+  function luUnit() { return layout.units === "metric" ? "m" : "ft"; }
+  function luR(v, d = 2) { const k = Math.pow(10, d); return Math.round(v * k) / k; }
+  function luFmt(ft, digits = 2) { return luR(luToDisp(ft), digits) + " " + luUnit(); }
+  function luStep() { return luToFt(layout.gridUnit); }
+  function luSnap(ft) { const st = luStep(); return layout.snap && st > 0 ? Math.round(ft / st) * st : ft; }
+  function luNum(str) { const v = parseFloat(String(str).replace(",", ".")); return Number.isFinite(v) ? luToFt(v) : null; }
+
+  function layoutFloor() {
+    if (!layout.draft) return null;
+    return (layout.draft.floors || []).find(f => Number(f.id) === Number(layout.floorId)) || null;
+  }
+  function layoutFloorSize(fl) {
+    const d = (layout.draft && layout.draft.dimensions) || {};
+    const f = fl || layoutFloor() || {};
+    return { w: Number(f.width_ft || d.width_ft || 30), d: Number(f.depth_ft || d.depth_ft || 20) };
+  }
+  function layoutNodesOnFloor() {
+    return Object.values((layout.draft && layout.draft.nodes) || {})
+      .filter(n => Number(n.floor) === Number(layout.floorId));
+  }
+  function layoutWalls() { const fl = layoutFloor(); return (fl && fl.walls) || []; }
+  function layoutDoors() { const fl = layoutFloor(); return (fl && fl.doors) || []; }
+  function layoutRooms() { const fl = layoutFloor(); return (fl && fl.rooms) || []; }
+  function layoutLabels() { const fl = layoutFloor(); return (fl && fl.labels) || []; }
+
+  const segKey = (s) => {
+    const a = [luR(s[0], 3), luR(s[1], 3), luR(s[2], 3), luR(s[3], 3)];
+    if (a[0] > a[2] || (a[0] === a[2] && a[1] > a[3])) return [a[2], a[3], a[0], a[1]];
+    return a;
+  };
+  function roomSegs(r) {
+    const x = r.x, y = r.y, x2 = r.x + r.w, y2 = r.y + r.h;
+    return [[x, y, x2, y], [x2, y, x2, y2], [x2, y2, x, y2], [x, y2, x, y]];
+  }
+  function addWalls(list, segs) {
+    const seen = new Set(list.map(segKey));
+    segs.forEach(s => { const k = segKey(s); if (!seen.has(k)) { list.push(s.map(v => luR(v, 3))); seen.add(k); } });
+  }
+  function layoutMoveRoom(rm, nx, ny) {
+    const fl = layoutFloor();
+    const dx = nx - rm.x, dy = ny - rm.y;
+    const keys = new Set(roomSegs(rm).map(segKey));
+    (fl.walls || []).forEach(s => { if (keys.has(segKey(s))) { s[0] += dx; s[1] += dy; s[2] += dx; s[3] += dy; } });
+    const lbl = (fl.labels || []).find(l => l.roomId === rm.id);
+    if (lbl) { lbl.x += dx; lbl.y += dy; }
+    rm.x = nx; rm.y = ny;
+  }
+  function layoutSetRoomRect(rm, nx, ny, nw, nh) {
+    const fl = layoutFloor();
+    const oldKeys = new Set(roomSegs(rm).map(segKey));
+    fl.walls = (fl.walls || []).filter(s => !oldKeys.has(segKey(s)));
+    rm.x = nx; rm.y = ny; rm.w = nw; rm.h = nh;
+    addWalls(fl.walls, roomSegs(rm));
+    const lbl = (fl.labels || []).find(l => l.roomId === rm.id);
+    if (lbl) { lbl.x = luR(nx + nw / 2, 3); lbl.y = luR(ny + nh / 2, 3); }
+  }
+  function layoutRemoveRoom(rm) {
+    const fl = layoutFloor();
+    const keys = new Set(roomSegs(rm).map(segKey));
+    fl.walls = (fl.walls || []).filter(s => !keys.has(segKey(s)));
+    const cx = rm.x + rm.w / 2, cy = rm.y + rm.h / 2;
+    fl.labels = (fl.labels || []).filter(l => !(l.roomId === rm.id || (Math.abs(l.x - cx) < 0.01 && Math.abs(l.y - cy) < 0.01)));
+    fl.rooms = (fl.rooms || []).filter(r => r.id !== rm.id);
+  }
+
+  function lDistSeg(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 1e-9 ? ((px - x1) * dx + (py - y1) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+  function layoutHitTest(pt, tol) {
+    let best = null, bestD = tol;
+    layoutNodesOnFloor().forEach(n => {
+      const d = Math.hypot(n.x - pt.x, n.y - pt.y);
+      if (d <= bestD) { best = { type: "node", id: n.id }; bestD = d; }
+    });
+    if (best) return best;
+    const rooms = layoutRooms();
+    for (let i = rooms.length - 1; i >= 0; i--) {
+      const r = rooms[i];
+      if (pt.x >= r.x && pt.x <= r.x + r.w && pt.y >= r.y && pt.y <= r.y + r.h) return { type: "room", id: r.id };
+    }
+    const segHit = (list) => {
+      let hit = null, d0 = tol;
+      list.forEach((s, i) => { const d = lDistSeg(pt.x, pt.y, s[0], s[1], s[2], s[3]); if (d < d0) { hit = i; d0 = d; } });
+      return hit;
+    };
+    let i = segHit(layoutDoors());
+    if (i !== null) return { type: "door", index: i };
+    i = segHit(layoutWalls());
+    if (i !== null) return { type: "wall", index: i };
+    let lb = null, lbd = tol;
+    layoutLabels().forEach((l, k) => { const d = Math.hypot(l.x - pt.x, l.y - pt.y); if (d < lbd) { lb = { type: "label", index: k }; lbd = d; } });
+    return lb;
+  }
+
+  function layoutMetrics() {
+    const canvas = $("layoutCanvas");
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(320, Math.round(rect.width * dpr));
+    const ch = Math.max(240, Math.round(rect.height * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+    const pad = Math.round(36 * dpr);
+    const { w, d } = layoutFloorSize();
+    const scale = Math.min((cw - pad * 2) / w, (ch - pad * 2) / d);
+    const ox = pad + ((cw - pad * 2) - w * scale) / 2;
+    const oy = pad + ((ch - pad * 2) - d * scale) / 2;
+    return { canvas, ctx: canvas.getContext("2d"), dpr, cw, ch, scale, ox, oy, w, d };
+  }
+  function layoutEventPt(ev) {
+    const m = layoutMetrics();
+    const rect = m.canvas.getBoundingClientRect();
+    const px = (ev.clientX - rect.left) * m.dpr;
+    const py = (ev.clientY - rect.top) * m.dpr;
+    return { x: (px - m.ox) / m.scale, y: (py - m.oy) / m.scale };
+  }
+  function layoutSnapPt(pt) {
+    const { w, d } = layoutFloorSize();
+    return { x: Math.max(0, Math.min(w, luSnap(pt.x))), y: Math.max(0, Math.min(d, luSnap(pt.y))) };
+  }
+
+  function drawLayout() {
+    if (!layout.draft) return;
+    const m = layoutMetrics();
+    const { ctx, dpr, cw, ch, scale, ox, oy, w, d } = m;
+    const X = (v) => ox + v * scale, Y = (v) => oy + v * scale;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.7)";
+    ctx.fillRect(0, 0, cw, ch);
+
+    // Grid + rulers
+    const step = luStep();
+    ctx.lineWidth = 1;
+    ctx.font = Math.round(9 * dpr) + "px sans-serif";
+    ctx.textBaseline = "top";
+    ctx.textAlign = "center";
+    for (let gx = 0; gx <= w + 1e-6; gx += step) {
+      const major = Math.abs(Math.round(gx / step) % 5) === 0;
+      ctx.strokeStyle = major ? "rgba(148,163,184,0.30)" : "rgba(148,163,184,0.10)";
+      ctx.beginPath(); ctx.moveTo(X(gx), Y(0)); ctx.lineTo(X(gx), Y(d)); ctx.stroke();
+      if (major) { ctx.fillStyle = "rgba(148,163,184,0.8)"; ctx.fillText(String(luR(luToDisp(gx), 1)), X(gx), oy - 13 * dpr); }
+    }
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let gy = 0; gy <= d + 1e-6; gy += step) {
+      const major = Math.abs(Math.round(gy / step) % 5) === 0;
+      ctx.strokeStyle = major ? "rgba(148,163,184,0.30)" : "rgba(148,163,184,0.10)";
+      ctx.beginPath(); ctx.moveTo(X(0), Y(gy)); ctx.lineTo(X(w), Y(gy)); ctx.stroke();
+      if (major) { ctx.fillStyle = "rgba(148,163,184,0.8)"; ctx.fillText(String(luR(luToDisp(gy), 1)), ox - 6 * dpr, Y(gy)); }
+    }
+    ctx.strokeStyle = "rgba(148,163,184,0.6)";
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.strokeRect(X(0), Y(0), w * scale, d * scale);
+
+    const fl = layoutFloor();
+    if (fl) {
+      // Rooms
+      layoutRooms().forEach(r => {
+        const sel = layout.sel && layout.sel.type === "room" && layout.sel.id === r.id;
+        ctx.fillStyle = sel ? "rgba(56,189,248,0.18)" : "rgba(56,189,248,0.06)";
+        ctx.fillRect(X(r.x), Y(r.y), r.w * scale, r.h * scale);
+        ctx.strokeStyle = sel ? "#38bdf8" : "rgba(56,189,248,0.35)";
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.lineWidth = 1.2 * dpr;
+        ctx.strokeRect(X(r.x), Y(r.y), r.w * scale, r.h * scale);
+        ctx.setLineDash([]);
+      });
+      // Stairs & fixtures (read-only)
+      ctx.lineWidth = 1 * dpr;
+      (fl.stairs || []).forEach(st => {
+        ctx.fillStyle = "rgba(56,189,248,0.06)";
+        ctx.fillRect(X(st.x), Y(st.y), st.w * scale, st.h * scale);
+        ctx.strokeStyle = "rgba(148,163,184,0.4)";
+        ctx.strokeRect(X(st.x), Y(st.y), st.w * scale, st.h * scale);
+      });
+      (fl.fixtures || []).forEach(fx => {
+        ctx.strokeStyle = "rgba(148,163,184,0.35)";
+        ctx.strokeRect(X(fx.x), Y(fx.y), fx.w * scale, fx.h * scale);
+      });
+      // Walls
+      layoutWalls().forEach((s, i) => {
+        const sel = layout.sel && layout.sel.type === "wall" && layout.sel.index === i;
+        ctx.strokeStyle = sel ? "#f472b6" : "#cbd5e1";
+        ctx.lineWidth = (sel ? 3.5 : 2.2) * dpr;
+        ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(X(s[0]), Y(s[1])); ctx.lineTo(X(s[2]), Y(s[3])); ctx.stroke();
+      });
+      // Doors
+      layoutDoors().forEach((s, i) => {
+        const sel = layout.sel && layout.sel.type === "door" && layout.sel.index === i;
+        ctx.strokeStyle = sel ? "#f472b6" : "#38bdf8";
+        ctx.lineWidth = (sel ? 3.5 : 3) * dpr;
+        ctx.lineCap = "butt";
+        ctx.beginPath(); ctx.moveTo(X(s[0]), Y(s[1])); ctx.lineTo(X(s[2]), Y(s[3])); ctx.stroke();
+      });
+      // Labels
+      ctx.font = "600 " + Math.round(10 * dpr) + "px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      layoutLabels().forEach((l, i) => {
+        const sel = layout.sel && layout.sel.type === "label" && layout.sel.index === i;
+        ctx.fillStyle = sel ? "#f472b6" : "rgba(226,232,240,0.62)";
+        ctx.fillText(l.text, X(l.x), Y(l.y));
+      });
+      // Nodes
+      layoutNodesOnFloor().forEach(n => {
+        const sel = layout.sel && layout.sel.type === "node" && layout.sel.id === n.id;
+        const r = (sel ? 8.5 : 7) * dpr;
+        ctx.beginPath();
+        ctx.arc(X(n.x), Y(n.y), r, 0, Math.PI * 2);
+        ctx.fillStyle = n.kind === "ap" ? "#f59e0b" : "#22c55e";
+        ctx.fill();
+        ctx.lineWidth = (sel ? 2.5 : 1.2) * dpr;
+        ctx.strokeStyle = sel ? "#38bdf8" : "#e2e8f0";
+        ctx.stroke();
+        ctx.fillStyle = "rgba(226,232,240,0.9)";
+        ctx.font = Math.round(10 * dpr) + "px sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(n.label || n.id, X(n.x) + r + 4 * dpr, Y(n.y));
+      });
+    }
+    // Pending segment / room rubber band
+    if (layout.pending && layout.hover) {
+      const p = layout.pending, h = layout.hover;
+      ctx.strokeStyle = "#fbbf24";
+      ctx.setLineDash([5 * dpr, 4 * dpr]);
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.beginPath();
+      if (p.tool === "room") ctx.rect(X(Math.min(p.x, h.x)), Y(Math.min(p.y, h.y)), Math.abs(h.x - p.x) * scale, Math.abs(h.y - p.y) * scale);
+      else { ctx.moveTo(X(p.x), Y(p.y)); ctx.lineTo(X(h.x), Y(h.y)); }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (layout.hover && layout.tool !== "select") {
+      ctx.strokeStyle = "rgba(251,191,36,0.7)";
+      ctx.lineWidth = 1 * dpr;
+      const hx = X(layout.hover.x), hy = Y(layout.hover.y), t = 6 * dpr;
+      ctx.beginPath(); ctx.moveTo(hx - t, hy); ctx.lineTo(hx + t, hy); ctx.moveTo(hx, hy - t); ctx.lineTo(hx, hy + t); ctx.stroke();
+    }
+  }
+
+  function layoutNextId(prefix, existing) {
+    let n = 1;
+    const set = new Set(existing);
+    while (set.has(prefix + n)) n++;
+    return prefix + n;
+  }
+  function layoutAddFloor() {
+    const fp = layout.draft;
+    if (!fp) return;
+    const dims = fp.dimensions || (fp.dimensions = { width_ft: 30, depth_ft: 20, floor_height_ft: 9 });
+    const fh = Number(dims.floor_height_ft || 9);
+    const ids = (fp.floors || []).map(f => Number(f.id));
+    const id = ids.length ? Math.max.apply(null, ids) + 1 : 1;
+    const zbs = (fp.floors || []).map(f => Number(f.z_base) || 0);
+    const zb = zbs.length ? Math.max.apply(null, zbs) + fh : 0;
+    const w = Number(dims.width_ft || 30), d = Number(dims.depth_ft || 20);
+    fp.floors = fp.floors || [];
+    fp.floors.push({
+      id, name: "Floor " + id, subtitle: "", z_base: zb, slice_z: zb + 3.5,
+      width_ft: w, depth_ft: d, rooms: [], doors: [], stairs: [], fixtures: [], labels: [],
+      walls: [[0, 0, w, 0], [w, 0, w, d], [w, d, 0, d], [0, d, 0, 0]]
+    });
+    fp.floors.sort((a, b) => Number(a.id) - Number(b.id));
+    layout.floorId = id;
+    layout.sel = null; layout.pending = null; layout.dirty = true;
+    buildLayoutFloorSelect(); renderLayoutPanel(); drawLayout();
+  }
+  function layoutDeleteFloor() {
+    const fl = layoutFloor();
+    if (!fl) return;
+    const onFloor = Object.values(layout.draft.nodes || {}).filter(n => Number(n.floor) === Number(fl.id));
+    if (onFloor.length) { showToast("Move or delete the " + onFloor.length + " node(s) on this floor first.", true); return; }
+    if ((layout.draft.floors || []).length <= 1) { showToast("A floorplan needs at least one floor.", true); return; }
+    if (!window.confirm("Delete " + (fl.name || ("floor " + fl.id)) + " and everything on it?")) return;
+    layout.draft.floors = layout.draft.floors.filter(f => Number(f.id) !== Number(fl.id));
+    layout.floorId = layout.draft.floors[0].id;
+    layout.sel = null; layout.pending = null; layout.dirty = true;
+    buildLayoutFloorSelect(); renderLayoutPanel(); drawLayout();
+  }
+  function layoutAddNodeAt(pt) {
+    const fl = layoutFloor();
+    if (!fl) return null;
+    const id = layoutNextId("node-", Object.keys(layout.draft.nodes || {}));
+    const { w, d } = layoutFloorSize(fl);
+    const x = Math.max(0, Math.min(w, luR(luSnap(pt ? pt.x : w / 2), 3)));
+    const y = Math.max(0, Math.min(d, luR(luSnap(pt ? pt.y : d / 2), 3)));
+    layout.draft.nodes[id] = {
+      id, label: id, mac: "", kind: "mesh", floor: Number(fl.id), x, y,
+      z: luR(Number(fl.z_base || 0) + 3, 2), z_offset_ft: 3, link: true, heatmap_floors: [], notes: ""
+    };
+    layout.sel = { type: "node", id };
+    layout.dirty = true;
+    return id;
+  }
+  function layoutAddRoom(x, y, w, h) {
+    const fl = layoutFloor();
+    if (!fl) return;
+    fl.rooms = fl.rooms || []; fl.walls = fl.walls || []; fl.labels = fl.labels || [];
+    const id = layoutNextId("room-", fl.rooms.map(r => r.id));
+    const names = new Set(fl.rooms.map(r => r.name));
+    let i = 1, name = "Room " + i;
+    while (names.has(name)) { i++; name = "Room " + i; }
+    const room = { id, name, x: luR(x, 3), y: luR(y, 3), w: luR(w, 3), h: luR(h, 3) };
+    fl.rooms.push(room);
+    addWalls(fl.walls, roomSegs(room));
+    fl.labels.push({ x: luR(x + w / 2, 3), y: luR(y + h / 2, 3), text: name, roomId: id });
+    layout.sel = { type: "room", id };
+    layout.dirty = true;
+  }
+  function layoutDeleteSelected() {
+    const sel = layout.sel, fl = layoutFloor();
+    if (!sel || !fl) return;
+    if (sel.type === "node") delete layout.draft.nodes[sel.id];
+    else if (sel.type === "room") {
+      const rm = (fl.rooms || []).find(r => r.id === sel.id);
+      if (rm) layoutRemoveRoom(rm);
+    } else if (sel.type === "wall") fl.walls.splice(sel.index, 1);
+    else if (sel.type === "door") fl.doors.splice(sel.index, 1);
+    else if (sel.type === "label") fl.labels.splice(sel.index, 1);
+    layout.sel = null; layout.dirty = true;
+    renderLayoutPanel(); drawLayout();
+  }
+
+  function onLayoutPointerDown(ev) {
+    if (!layoutActive()) return;
+    const cv = $("layoutCanvas");
+    const raw = layoutEventPt(ev);
+    const pt = layoutSnapPt(raw);
+    const tol = 10 / layoutMetrics().scale;
+    if (layout.tool === "select") {
+      const hit = layoutHitTest(raw, tol);
+      layout.sel = hit || null;
+      if (hit && hit.type === "node") { layout.drag = { type: "node", id: hit.id }; cv.setPointerCapture(ev.pointerId); }
+      else if (hit && hit.type === "room") {
+        const rm = layoutRooms().find(r => r.id === hit.id);
+        if (rm) { layout.drag = { type: "room", id: hit.id, ox: raw.x - rm.x, oy: raw.y - rm.y }; cv.setPointerCapture(ev.pointerId); }
+      }
+      renderLayoutPanel(); drawLayout();
+      return;
+    }
+    if (layout.tool === "node") {
+      const hit = layoutHitTest(raw, tol);
+      if (hit && hit.type === "node") { layout.sel = hit; layout.drag = { type: "node", id: hit.id }; }
+      else { const id = layoutAddNodeAt(pt); if (id) layout.drag = { type: "node", id }; }
+      cv.setPointerCapture(ev.pointerId);
+      renderLayoutPanel(); drawLayout();
+      return;
+    }
+    if (layout.tool === "room") {
+      layout.pending = { tool: "room", x: pt.x, y: pt.y };
+      layout.hover = pt;
+      cv.setPointerCapture(ev.pointerId);
+      drawLayout();
+      return;
+    }
+    if (layout.tool === "wall" || layout.tool === "door") {
+      if (!layout.pending) {
+        layout.pending = { tool: layout.tool, x: pt.x, y: pt.y };
+        layout.hover = pt;
+        drawLayout();
+        return;
+      }
+      const a = layout.pending;
+      const fl = layoutFloor();
+      layout.pending = null;
+      if (fl && Math.hypot(pt.x - a.x, pt.y - a.y) >= 0.1) {
+        const seg = [luR(a.x, 3), luR(a.y, 3), luR(pt.x, 3), luR(pt.y, 3)];
+        const list = layout.tool === "wall" ? (fl.walls = fl.walls || []) : (fl.doors = fl.doors || []);
+        addWalls(list, [seg]);
+        layout.sel = { type: layout.tool, index: list.findIndex(s => segKey(s).join() === segKey(seg).join()) };
+        layout.dirty = true;
+      }
+      renderLayoutPanel(); drawLayout();
+    }
+  }
+  function onLayoutPointerMove(ev) {
+    if (!layoutActive()) return;
+    const raw = layoutEventPt(ev);
+    const pt = layoutSnapPt(raw);
+    layout.hover = pt;
+    if (layout.drag) {
+      if (layout.drag.type === "node") {
+        const n = layout.draft.nodes[layout.drag.id];
+        if (n) { n.x = luR(pt.x, 3); n.y = luR(pt.y, 3); layout.dirty = true; }
+        drawLayout();
+        renderLayoutItemProps();
+        return;
+      }
+      if (layout.drag.type === "room") {
+        const rm = layoutRooms().find(r => r.id === layout.drag.id);
+        if (rm) {
+          const { w, d } = layoutFloorSize();
+          const nx = Math.max(0, Math.min(w - rm.w, luSnap(raw.x - layout.drag.ox)));
+          const ny = Math.max(0, Math.min(d - rm.h, luSnap(raw.y - layout.drag.oy)));
+          layoutMoveRoom(rm, luR(nx, 3), luR(ny, 3));
+          layout.dirty = true;
+          drawLayout();
+          renderLayoutItemProps();
+          return;
+        }
+      }
+    }
+    if (layout.pending) drawLayout();
+  }
+  function onLayoutPointerUp(ev) {
+    if (!layoutActive()) return;
+    if (layout.pending && layout.pending.tool === "room") {
+      const pt = layoutSnapPt(layoutEventPt(ev));
+      const a = layout.pending;
+      layout.pending = null;
+      const x = Math.min(a.x, pt.x), y = Math.min(a.y, pt.y);
+      const w = Math.abs(pt.x - a.x), h = Math.abs(pt.y - a.y);
+      if (w >= 1 && h >= 1) { layoutAddRoom(x, y, w, h); renderLayoutPanel(); }
+      drawLayout();
+      return;
+    }
+    layout.drag = null;
+  }
+
+  function buildLayoutFloorSelect() {
+    const sel = $("layoutFloor");
+    if (!sel) return;
+    const floors = (layout.draft && layout.draft.floors) || [];
+    sel.innerHTML = floors.map(f => `<option value="${f.id}">${escHtml(f.name || ("Floor " + f.id))}</option>`).join("");
+    if (layout.floorId != null) sel.value = String(layout.floorId);
+  }
+  function layoutField(label, id, value, opts) {
+    opts = opts || {};
+    const type = opts.type || "text";
+    const step = opts.step ? ` step="${opts.step}"` : "";
+    const ph = opts.placeholder ? ` placeholder="${escHtml(opts.placeholder)}"` : "";
+    return `<div class="layout-field"><label for="${id}">${escHtml(label)}</label>` +
+      `<input id="${id}" type="${type}"${step}${ph} value="${escHtml(String(value))}" /></div>`;
+  }
+  function onLayoutInput(id, fn) {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("change", () => { fn(el.value, el); layout.dirty = true; renderLayoutMsgs(); });
+  }
+  function syncHouseDims() {
+    const fp = layout.draft;
+    const floors = fp.floors || [];
+    fp.dimensions = fp.dimensions || {};
+    fp.dimensions.width_ft = Math.max.apply(null, floors.map(f => Number(f.width_ft) || 0).concat([1]));
+    fp.dimensions.depth_ft = Math.max.apply(null, floors.map(f => Number(f.depth_ft) || 0).concat([1]));
+  }
+  function applyFloorZ(fl) {
+    const zb = Number(fl.z_base) || 0;
+    Object.values(layout.draft.nodes || {}).forEach(n => {
+      if (Number(n.floor) === Number(fl.id)) n.z = luR(zb + (Number(n.z_offset_ft) || 0), 2);
+    });
+  }
+  function relayoutFloorHeights() {
+    const fp = layout.draft;
+    const h = Number((fp.dimensions || {}).floor_height_ft || 9);
+    (fp.floors || []).forEach(fl => {
+      fl.z_base = luR((Number(fl.id) - 1) * h, 3);
+      fl.slice_z = luR(fl.z_base + 3.5, 3);
+      applyFloorZ(fl);
+    });
+  }
+
+  function renderLayoutFloorProps() {
+    const host = $("layoutFloorProps");
+    const fl = layoutFloor();
+    if (!fl) { host.innerHTML = "<h4>Floor</h4><div class=\"muted\">No floor selected.</div>"; return; }
+    const d = layout.draft.dimensions || {};
+    const u = luUnit();
+    host.innerHTML = `<h4>Floor ${escHtml(String(fl.id))}</h4>` +
+      layoutField("Name", "lpFloorName", fl.name || "") +
+      layoutField("Subtitle", "lpFloorSubtitle", fl.subtitle || "") +
+      layoutField(`Width (${u})`, "lpFloorW", luR(luToDisp(fl.width_ft || d.width_ft || 30), 3), { type: "number", step: "any" }) +
+      layoutField(`Depth (${u})`, "lpFloorD", luR(luToDisp(fl.depth_ft || d.depth_ft || 20), 3), { type: "number", step: "any" }) +
+      layoutField(`Storey height (${u})`, "lpFloorH", luR(luToDisp(d.floor_height_ft || 9), 3), { type: "number", step: "any" }) +
+      layoutField(`z base (${u})`, "lpFloorZ", luR(luToDisp(fl.z_base || 0), 3), { type: "number", step: "any" });
+    onLayoutInput("lpFloorName", (v) => { fl.name = v.slice(0, 40); buildLayoutFloorSelect(); renderLayoutMsgs(); });
+    onLayoutInput("lpFloorSubtitle", (v) => { fl.subtitle = v.slice(0, 60); });
+    onLayoutInput("lpFloorW", (v) => { const n = luNum(v); if (n && n > 0) { fl.width_ft = luR(n, 3); syncHouseDims(); } drawLayout(); });
+    onLayoutInput("lpFloorD", (v) => { const n = luNum(v); if (n && n > 0) { fl.depth_ft = luR(n, 3); syncHouseDims(); } drawLayout(); });
+    onLayoutInput("lpFloorH", (v) => { const n = luNum(v); if (n && n > 0) { layout.draft.dimensions.floor_height_ft = luR(n, 3); relayoutFloorHeights(); renderLayoutPanel(); } drawLayout(); });
+    onLayoutInput("lpFloorZ", (v) => { const n = luNum(v); if (n !== null && n >= 0) { fl.z_base = luR(n, 3); fl.slice_z = luR(n + 3.5, 3); applyFloorZ(fl); renderLayoutPanel(); } drawLayout(); });
+  }
+
+  function layoutLocalChecks() {
+    const out = [];
+    const fp = layout.draft;
+    if (!fp) return out;
+    const floors = fp.floors || [];
+    if (!floors.length) out.push("Add at least one floor.");
+    const nodes = Object.values(fp.nodes || {});
+    floors.forEach(fl => {
+      const any = nodes.filter(n => Number(n.floor) === Number(fl.id)).length;
+      const mesh = nodes.filter(n => Number(n.floor) === Number(fl.id) && (n.kind || "mesh") === "mesh").length;
+      if (any && mesh < 3) out.push("Floor " + fl.id + ": " + mesh + " mesh node(s) - localisation needs about 3 per floor.");
+    });
+    nodes.filter(n => !String(n.mac || "").trim()).forEach(n => out.push("Node " + n.id + " has no MAC - live telemetry cannot map to it yet."));
+    if (layout.dirty) out.push("Unsaved changes - click Save layout to apply.");
+    return out;
+  }
+  function renderLayoutMsgs() {
+    const host = $("layoutMsgs");
+    if (!host) return;
+    const rows = [];
+    (layout.msgs.errors || []).forEach(t => rows.push(["err", t]));
+    (layout.msgs.warnings || []).forEach(t => rows.push(["warn", t]));
+    layoutLocalChecks().forEach(t => rows.push(["warn", t]));
+    host.innerHTML = "<h4>Checks</h4>" + (rows.length
+      ? "<ul>" + rows.map(r => `<li class="${r[0]}">${escHtml(r[1])}</li>`).join("") + "</ul>"
+      : "<div class=\"muted\">No issues.</div>");
+  }
+
+  function renderLayoutItemProps() {
+    const host = $("layoutItemProps");
+    if (!host) return;
+    const sel = layout.sel;
+    const u = luUnit();
+    if (!sel) {
+      host.innerHTML = "<h4>Selection</h4><div class=\"muted\">Click a node, room, wall, door or label - or pick a tool above. Drag nodes/rooms to move them.</div>";
+      return;
+    }
+    const fl = layoutFloor();
+    if (sel.type === "node") {
+      const n = (layout.draft.nodes || {})[sel.id];
+      if (!n) { layout.sel = null; host.innerHTML = ""; return; }
+      const floors = layout.draft.floors || [];
+      host.innerHTML = `<h4>Node ${escHtml(n.id)}</h4>` +
+        layoutField("Label", "lpNodeLabel", n.label || "") +
+        layoutField("MAC", "lpNodeMac", n.mac || "", { placeholder: "aa:bb:cc:dd:ee:ff" }) +
+        `<div class="layout-field"><label for="lpNodeKind">Kind</label><select id="lpNodeKind">` +
+        `<option value="mesh"${n.kind !== "ap" ? " selected" : ""}>mesh node</option>` +
+        `<option value="ap"${n.kind === "ap" ? " selected" : ""}>AP / transmitter</option></select></div>` +
+        `<div class="layout-field"><label for="lpNodeFloor">Floor</label><select id="lpNodeFloor">` +
+        floors.map(f => `<option value="${f.id}"${Number(f.id) === Number(n.floor) ? " selected" : ""}>${escHtml(f.name || ("Floor " + f.id))}</option>`).join("") +
+        `</select></div>` +
+        layoutField(`X (${u})`, "lpNodeX", luR(luToDisp(n.x), 3), { type: "number", step: "any" }) +
+        layoutField(`Y (${u})`, "lpNodeY", luR(luToDisp(n.y), 3), { type: "number", step: "any" }) +
+        layoutField(`Height above floor (${u})`, "lpNodeZ", luR(luToDisp(n.z_offset_ft || 0), 3), { type: "number", step: "any" }) +
+        layoutField(`Z above ground (${u})`, "lpNodeZabs", luR(luToDisp(n.z || 0), 3), { type: "number", step: "any" }) +
+        layoutField("Heatmap floors", "lpNodeHF", (n.heatmap_floors || []).join(","), { placeholder: "e.g. 2,3" }) +
+        `<label class="chk"><input type="checkbox" id="lpNodeLink"${n.link === false ? "" : " checked"} /> Use as transmitter</label>`;
+      const clampXY = () => {
+        const { w, d } = layoutFloorSize((layout.draft.floors || []).find(f => Number(f.id) === Number(n.floor)) || fl);
+        n.x = Math.max(0, Math.min(w, Number(n.x) || 0));
+        n.y = Math.max(0, Math.min(d, Number(n.y) || 0));
+      };
+      onLayoutInput("lpNodeLabel", (v) => { n.label = v.slice(0, 40); drawLayout(); });
+      onLayoutInput("lpNodeMac", (v) => { n.mac = v.trim().toLowerCase(); renderLayoutMsgs(); });
+      onLayoutInput("lpNodeHF", (v) => { n.heatmap_floors = v.split(/[ ,;]+/).map(s => parseInt(s, 10)).filter(v2 => Number.isFinite(v2)); });
+      $("lpNodeKind").addEventListener("change", (e) => { n.kind = e.target.value; layout.dirty = true; drawLayout(); renderLayoutMsgs(); });
+      $("lpNodeFloor").addEventListener("change", (e) => {
+        const nf = Number(e.target.value);
+        n.floor = nf;
+        const tgt = (layout.draft.floors || []).find(f => Number(f.id) === nf);
+        if (tgt) { n.z = luR(Number(tgt.z_base || 0) + (Number(n.z_offset_ft) || 0), 2); }
+        clampXY(); layout.floorId = nf; layout.dirty = true;
+        buildLayoutFloorSelect(); renderLayoutPanel(); drawLayout();
+      });
+      onLayoutInput("lpNodeX", (v) => { const x = luNum(v); if (x !== null) n.x = x; clampXY(); layout.sel = { type: "node", id: n.id }; drawLayout(); renderLayoutItemProps(); });
+      onLayoutInput("lpNodeY", (v) => { const y = luNum(v); if (y !== null) n.y = y; clampXY(); drawLayout(); renderLayoutItemProps(); });
+      onLayoutInput("lpNodeZ", (v) => {
+        const z = luNum(v); if (z === null) return;
+        n.z_offset_ft = luR(Math.max(0, z), 3);
+        n.z = luR(Number((fl || {}).z_base || 0) + n.z_offset_ft, 2);
+        drawLayout(); renderLayoutItemProps();
+      });
+      onLayoutInput("lpNodeZabs", (v) => {
+        const z = luNum(v); if (z === null) return;
+        n.z = luR(z, 2);
+        n.z_offset_ft = luR(Math.max(0, z - Number((fl || {}).z_base || 0)), 3);
+        drawLayout(); renderLayoutItemProps();
+      });
+      $("lpNodeLink").addEventListener("change", (e) => { n.link = e.target.checked; layout.dirty = true; });
+      return;
+    }
+    if (sel.type === "room") {
+      const rm = (layoutRooms() || []).find(r => r.id === sel.id);
+      if (!rm) { layout.sel = null; host.innerHTML = ""; return; }
+      host.innerHTML = `<h4>Room ${escHtml(rm.id)}</h4>` +
+        layoutField("Name", "lpRoomName", rm.name || "") +
+        layoutField(`X (${u})`, "lpRoomX", luR(luToDisp(rm.x), 3), { type: "number", step: "any" }) +
+        layoutField(`Y (${u})`, "lpRoomY", luR(luToDisp(rm.y), 3), { type: "number", step: "any" }) +
+        layoutField(`Width (${u})`, "lpRoomW", luR(luToDisp(rm.w), 3), { type: "number", step: "any" }) +
+        layoutField(`Depth (${u})`, "lpRoomD", luR(luToDisp(rm.h), 3), { type: "number", step: "any" }) +
+        `<div class=\"muted\">Its four walls and label stay in sync with this rectangle.</div>`;
+      const applyRect = () => {
+        const { w, d } = layoutFloorSize();
+        rm.w = Math.max(0.5, rm.w); rm.h = Math.max(0.5, rm.h);
+        rm.x = Math.max(0, Math.min(w - rm.w, rm.x));
+        rm.y = Math.max(0, Math.min(d - rm.h, rm.y));
+        layoutSetRoomRect(rm, luR(rm.x, 3), luR(rm.y, 3), luR(rm.w, 3), luR(rm.h, 3));
+      };
+      onLayoutInput("lpRoomName", (v) => {
+        rm.name = v.slice(0, 40);
+        const lbl = (fl.labels || []).find(l => l.roomId === rm.id);
+        if (lbl) lbl.text = rm.name;
+        drawLayout();
+      });
+      onLayoutInput("lpRoomX", (v) => { const n = luNum(v); if (n !== null) { rm.x = n; applyRect(); } drawLayout(); renderLayoutItemProps(); });
+      onLayoutInput("lpRoomY", (v) => { const n = luNum(v); if (n !== null) { rm.y = n; applyRect(); } drawLayout(); renderLayoutItemProps(); });
+      onLayoutInput("lpRoomW", (v) => { const n = luNum(v); if (n !== null && n > 0) { rm.w = n; applyRect(); } drawLayout(); renderLayoutItemProps(); });
+      onLayoutInput("lpRoomD", (v) => { const n = luNum(v); if (n !== null && n > 0) { rm.h = n; applyRect(); } drawLayout(); renderLayoutItemProps(); });
+      return;
+    }
+    if (sel.type === "label") {
+      const lb = (layoutLabels() || [])[sel.index];
+      if (!lb) { layout.sel = null; host.innerHTML = ""; return; }
+      host.innerHTML = `<h4>Label</h4>` + layoutField("Text", "lpLabelText", lb.text || "") +
+        `<div class=\"muted\">x ${luFmt(lb.x)}, y ${luFmt(lb.y)}</div>`;
+      onLayoutInput("lpLabelText", (v) => { lb.text = v.slice(0, 40); drawLayout(); });
+      return;
+    }
+    if (sel.type === "wall" || sel.type === "door") {
+      const list = sel.type === "wall" ? layoutWalls() : layoutDoors();
+      const s = list[sel.index];
+      if (!s) { layout.sel = null; host.innerHTML = ""; return; }
+      host.innerHTML = `<h4>${sel.type === "wall" ? "Wall" : "Door"} #${sel.index + 1}</h4>` +
+        `<div class=\"muted\">(${luFmt(s[0])}, ${luFmt(s[1])}) to (${luFmt(s[2])}, ${luFmt(s[3])})</div>` +
+        `<div class=\"muted\">Press Delete (or Delete selected) to remove it.</div>`;
+    }
+  }
+
+  function renderLayoutPanel() {
+    if (!layout.draft) return;
+    buildLayoutFloorSelect();
+    renderLayoutFloorProps();
+    renderLayoutItemProps();
+    renderLayoutMsgs();
+  }
+
+  function layoutLoadFromFloorplan() {
+    const fp = JSON.parse(JSON.stringify(state.floorplan || {}));
+    layout.rev = fp.rev || null;
+    delete fp.rev;
+    fp.dimensions = fp.dimensions || { width_ft: 30, depth_ft: 20, floor_height_ft: 9 };
+    fp.floors = fp.floors || [];
+    fp.nodes = fp.nodes || {};
+    (fp.floors || []).forEach(f => {
+      f.walls = f.walls || []; f.doors = f.doors || [];
+      f.stairs = f.stairs || []; f.fixtures = f.fixtures || [];
+      f.labels = f.labels || []; f.rooms = f.rooms || [];
+    });
+    layout.draft = fp;
+    const ids = fp.floors.map(f => Number(f.id));
+    if (!ids.includes(Number(layout.floorId))) layout.floorId = ids.length ? Math.min.apply(null, ids) : null;
+    layout.sel = null; layout.pending = null; layout.drag = null; layout.hover = null; layout.dirty = false;
+    layout.msgs = { errors: [], warnings: [] };
+    const saved = (window.localStorage && localStorage.getItem("spectreLayoutUnits")) || "imperial";
+    layout.units = saved === "metric" ? "metric" : "imperial";
+    if ($("layoutUnits")) $("layoutUnits").value = layout.units;
+    fillLayoutGridOptions();
+    renderLayoutPanel();
+    drawLayout();
+  }
+
+  async function layoutSave() {
+    if (!layout.draft) return;
+    const btn = $("btnLayoutSave");
+    const fp = JSON.parse(JSON.stringify(layout.draft));
+    delete fp.rev;
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/floorplan", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ floorplan: fp, rev: layout.rev })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        layout.msgs = {
+          errors: data.errors || [data.error || ("Save failed (" + res.status + ")")],
+          warnings: data.warnings || []
+        };
+        if (res.status === 409 && data.rev) layout.rev = data.rev;
+        renderLayoutPanel();
+        showToast(data.error || "Save failed", true);
+        return;
+      }
+      state.floorplan = data.floorplan;
+      layout.rev = data.rev || null;
+      layout.draft = JSON.parse(JSON.stringify(data.floorplan));
+      (layout.draft.floors || []).forEach(f => {
+        f.walls = f.walls || []; f.doors = f.doors || []; f.rooms = f.rooms || [];
+        f.stairs = f.stairs || []; f.fixtures = f.fixtures || []; f.labels = f.labels || [];
+      });
+      layout.msgs = { errors: [], warnings: data.warnings || [] };
+      layout.dirty = false;
+      renderLayoutPanel();
+      drawLayout();
+      renderAll();
+      if (data.models_stale) showToast("Layout saved. The node set changed - retrain the models.", true);
+      else showToast("Layout saved (" + data.floor_count + " floors, " + data.node_count + " nodes).");
+    } catch (err) {
+      showToast("Save failed: " + err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function fillLayoutGridOptions() {
+    const sel = $("layoutGrid");
+    if (!sel) return;
+    const opts = GRID_CHOICES[layout.units] || GRID_CHOICES.imperial;
+    if (!opts.includes(Number(layout.gridUnit))) layout.gridUnit = opts[1];
+    sel.innerHTML = opts.map(v => `<option value="${v}">${v} ${luUnit()}</option>`).join("");
+    sel.value = String(layout.gridUnit);
+  }
+
+  function initLayoutEditor() {
+    const cv = $("layoutCanvas");
+    if (!cv) return;
+    $("layoutUnits").addEventListener("change", (e) => {
+      layout.units = e.target.value === "metric" ? "metric" : "imperial";
+      try { localStorage.setItem("spectreLayoutUnits", layout.units); } catch (err) { /* ignore */ }
+      fillLayoutGridOptions();
+      renderLayoutPanel();
+      drawLayout();
+    });
+    $("layoutGrid").addEventListener("change", (e) => { layout.gridUnit = Number(e.target.value); drawLayout(); });
+    $("layoutSnap").addEventListener("change", (e) => { layout.snap = e.target.checked; });
+    $("layoutFloor").addEventListener("change", (e) => {
+      layout.floorId = Number(e.target.value);
+      layout.sel = null; layout.pending = null;
+      renderLayoutPanel(); drawLayout();
+    });
+    document.querySelectorAll("[data-layout-tool]").forEach(b => b.addEventListener("click", () => {
+      layout.tool = b.dataset.layoutTool;
+      layout.pending = null;
+      document.querySelectorAll("[data-layout-tool]").forEach(x => x.classList.toggle("active", x === b));
+      drawLayout();
+    }));
+    $("btnLayoutAddFloor").addEventListener("click", layoutAddFloor);
+    $("btnLayoutDelFloor").addEventListener("click", layoutDeleteFloor);
+    $("btnLayoutAddNode").addEventListener("click", () => { layoutAddNodeAt(null); renderLayoutPanel(); drawLayout(); });
+    $("btnLayoutDelete").addEventListener("click", layoutDeleteSelected);
+    $("btnLayoutSave").addEventListener("click", layoutSave);
+    $("btnLayoutReload").addEventListener("click", () => {
+      if (layout.dirty && !window.confirm("Discard unsaved layout changes?")) return;
+      loadFloorplan().then(() => layoutLoadFromFloorplan()).catch(err => showToast(err.message, true));
+    });
+    cv.addEventListener("pointerdown", onLayoutPointerDown);
+    cv.addEventListener("pointermove", onLayoutPointerMove);
+    cv.addEventListener("pointerup", onLayoutPointerUp);
+    cv.addEventListener("pointerleave", () => { layout.hover = null; drawLayout(); });
+    document.addEventListener("keydown", (e) => {
+      if (!layoutActive()) return;
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.key === "Escape") { layout.pending = null; layout.sel = null; renderLayoutPanel(); drawLayout(); }
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); layoutDeleteSelected(); }
+    });
+  }
+
   window.addEventListener("resize", renderAll);
 
   (async function init() {
     try {
       await loadFloorplan();
+      initLayoutEditor();
       try {
         const rr = await apiJson("/api/roster");
         state.roster = rr.roster || [];

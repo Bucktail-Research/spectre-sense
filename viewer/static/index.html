@@ -6,7 +6,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>Spectre-Sense · Wi-Fi CSI sensing viewer</title>
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
   <style>
     .roster-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
     .subj-chip { display: inline-flex; align-items: center; gap: 5px; border: 1.5px solid var(--sc, #64748b); background: rgba(15, 23, 42, 0.6);
@@ -70,6 +70,7 @@
         <button class="seg-btn active" data-mode="view">View</button>
         <button class="seg-btn" data-mode="record">Record Pin</button>
         <button class="seg-btn" data-mode="edit">Edit Nodes</button>
+        <button class="seg-btn" data-mode="layout">Layout</button>
       </div>
 
       <div class="toggles">
@@ -104,6 +105,51 @@
   </div>
 
   <main class="main-wrap">
+    <!-- Floorplan / layout editor -->
+    <section class="layout-card hidden" id="layoutPanel">
+      <div class="floor-head">
+        <div>
+          <h2>Layout Editor <span class="muted">floors · rooms · walls · doors · node placement</span></h2>
+        </div>
+        <div class="layout-actions">
+          <button class="btn btn-sm btn-primary" id="btnLayoutSave">Save layout</button>
+          <button class="btn btn-sm btn-ghost" id="btnLayoutReload">Discard &amp; reload</button>
+        </div>
+      </div>
+      <div class="layout-toolbar">
+        <label class="muted">Floor <select id="layoutFloor"></select></label>
+        <button class="btn btn-sm btn-ghost" id="btnLayoutAddFloor" title="Add a floor">+ Floor</button>
+        <button class="btn btn-sm btn-ghost" id="btnLayoutDelFloor" title="Delete this floor">− Floor</button>
+        <span class="layout-sep"></span>
+        <div class="seg-group" role="group" aria-label="Layout tool">
+          <button class="seg-btn active" data-layout-tool="select">Select</button>
+          <button class="seg-btn" data-layout-tool="node">Node</button>
+          <button class="seg-btn" data-layout-tool="room">Room</button>
+          <button class="seg-btn" data-layout-tool="wall">Wall</button>
+          <button class="seg-btn" data-layout-tool="door">Door</button>
+        </div>
+        <button class="btn btn-sm btn-ghost" id="btnLayoutAddNode">+ Node</button>
+        <button class="btn btn-sm btn-danger" id="btnLayoutDelete">Delete selected</button>
+        <span class="layout-sep"></span>
+        <label class="muted">Units
+          <select id="layoutUnits">
+            <option value="imperial">feet (ft)</option>
+            <option value="metric">metres (m)</option>
+          </select>
+        </label>
+        <label class="muted">Grid <select id="layoutGrid"></select></label>
+        <label class="chk"><input type="checkbox" id="layoutSnap" checked /> Snap</label>
+      </div>
+      <div class="layout-body">
+        <div class="canvas-box layout-canvas-box"><canvas id="layoutCanvas"></canvas></div>
+        <aside class="layout-side">
+          <div class="layout-section" id="layoutFloorProps"></div>
+          <div class="layout-section" id="layoutItemProps"></div>
+          <div class="layout-section layout-msgs" id="layoutMsgs"></div>
+        </aside>
+      </div>
+    </section>
+
     <!-- 2D Side-by-Side Floorplans -->
     <section class="floors-grid" id="view2d">
       <div class="floor-card" data-floor="2">
@@ -346,6 +392,6 @@
     </section>
   </main>
 
-  <script src="/app.js?v=9"></script>
+  <script src="/app.js?v=10"></script>
 </body>
 </html>

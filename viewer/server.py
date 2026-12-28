@@ -34,6 +34,7 @@ STATIC_DIR = VIEWER_DIR / "static"
 
 sys.path.insert(0, str(VIEWER_DIR))
 import spectre_paths as sp  # noqa: E402
+import floorplan_schema as fps  # noqa: E402
 
 FLOORPLAN_PATH = Path(os.environ.get("SPECTRE_FLOORPLAN", str(VIEWER_DIR / "floorplan.json")))
 BASE_DIR = sp.base_dir()
@@ -220,6 +221,28 @@ class FloorplanStore:
                 else:
                     z_off = float(node.get("z_offset_ft", 3.0))
                     node["z"] = round(fl_base + z_off, 2)
+            tmp = self.path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp, self.path)
+            self._rebuild_indices()
+            return self.get_copy()
+
+    def set_data(self, fp: dict[str, Any], backup_dir: Path | None = None) -> dict[str, Any]:
+        """Replace the whole floorplan (validated + normalised by the caller).
+
+        Keeps a timestamped backup of the previous file so layout edits are
+        always reversible, writes atomically and rebuilds the RTI/MAC indices.
+        """
+        with self.lock:
+            if backup_dir is not None:
+                try:
+                    backup_dir.mkdir(parents=True, exist_ok=True)
+                    stamp = time.strftime("%Y%m%d-%H%M%S")
+                    (backup_dir / ("floorplan-%s.json" % stamp)).write_text(
+                        self.path.read_text(encoding="utf-8"), encoding="utf-8")
+                except OSError:
+                    pass
+            self.data = fp
             tmp = self.path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(self.data, indent=2) + "\n", encoding="utf-8")
             os.replace(tmp, self.path)
@@ -1662,7 +1685,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self._send_json(live)
             return
         if path == "/api/floorplan":
-            self._send_json(FLOORPLAN.get_copy())
+            fp = FLOORPLAN.get_copy()
+            fp["rev"] = fps.floorplan_rev(fp)
+            self._send_json(fp)
             return
         if path == "/api/record/status":
             self._send_json(RECORDER.status())
@@ -1708,6 +1733,12 @@ class ViewerHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         try:
+            if path == "/api/floorplan/validate":
+                body = self._read_json_body()
+                raw = body.get("floorplan") if isinstance(body.get("floorplan"), dict) else body
+                errors, warnings = fps.validate_floorplan(raw)
+                self._send_json({"ok": not errors, "errors": errors, "warnings": warnings})
+                return
             if path == "/api/floorplan/nodes":
                 body = self._read_json_body()
                 updates = body.get("nodes") if "nodes" in body else body
@@ -1769,6 +1800,40 @@ class ViewerHandler(BaseHTTPRequestHandler):
                     self._send_json({"error": "Session not found: " + sid}, status=HTTPStatus.NOT_FOUND)
                     return
                 self._send_json({"ok": True, "session": sess})
+                return
+            if path == "/api/floorplan":
+                body = self._read_json_body()
+                raw = body.get("floorplan") if isinstance(body.get("floorplan"), dict) else body
+                fp = json.loads(json.dumps(raw))
+                client_rev = body.get("rev") or fp.pop("rev", None)
+                fp.pop("rev", None)
+                current = FLOORPLAN.get_copy()
+                cur_rev = fps.floorplan_rev(current)
+                if client_rev and str(client_rev) != cur_rev:
+                    self._send_json(
+                        {"error": "This floorplan was changed elsewhere (reload before saving).",
+                         "rev": cur_rev},
+                        status=HTTPStatus.CONFLICT)
+                    return
+                errors, warnings = fps.validate_floorplan(fp)
+                if errors:
+                    self._send_json(
+                        {"error": "Floorplan validation failed.", "errors": errors, "warnings": warnings},
+                        status=HTTPStatus.BAD_REQUEST)
+                    return
+                fp = fps.normalize_floorplan(fp)
+                pairs_before = FLOORPLAN.canonical_link_pairs()
+                updated = FLOORPLAN.set_data(fp, backup_dir=BASE_DIR / "backups")
+                pairs_after = FLOORPLAN.canonical_link_pairs()
+                self._send_json({
+                    "ok": True,
+                    "floorplan": updated,
+                    "rev": fps.floorplan_rev(updated),
+                    "warnings": warnings,
+                    "models_stale": pairs_before != pairs_after,
+                    "node_count": len(updated.get("nodes") or {}),
+                    "floor_count": len(updated.get("floors") or []),
+                })
                 return
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
         except ValueError as exc:

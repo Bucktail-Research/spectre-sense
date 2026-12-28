@@ -89,19 +89,35 @@ Settings persist in NVS; OTA updates keep them.
 
 Viewer: <http://localhost:8090>. Logs: `journalctl --user -u spectre-sense-viewer -f`.
 
-### 4. Describe your rooms
+### 4. Describe your rooms (layout editor)
 
-The floorplan is JSON in feet (the UI displays and accepts either unit). Start
-from the example and edit it — or use the layout editor in the viewer once you
-have it open:
+Open the viewer and press **Layout** in the toolbar — or copy the example JSON
+and edit it by hand:
 
 ```bash
 cp config/examples/floorplan.example.json viewer/floorplan.json
 cp config/examples/roster.example.json  config/roster.json   # optional: your people/pets
 ```
 
-Each floor has `walls`, `doors`, `stairs`, `fixtures`, `labels`, and `nodes`
-carry `floor`, `x`, `y`, `z` (plus `mac` so live telemetry maps onto them).
+In **Layout** mode you can:
+
+* **Floors** — add/delete floors, set each floor's width and depth and the storey
+  height; `z_base` and the 3D stack follow automatically.
+* **Rooms** — pick the Room tool and drag a rectangle (or type X/Y/width/depth).
+  A room adds its four walls and a label, and stays in sync when moved/resized.
+  Walls and doors can also be drawn one by one.
+* **Nodes** — add nodes (`+ Node` or the Node tool), drag them on the floor, or
+  type X / Y / height-above-floor / absolute Z. Set the MAC so live telemetry
+  maps onto the node; use *Use as transmitter* and `heatmap_floors` as needed.
+* **Units** — switch between **feet** and **metres** for every input, readout and
+  grid label. Storage is always feet (the geometry constants and models use
+  feet); the editor converts for display.
+* **Grid & snap** — choose the grid spacing and snap while dragging.
+
+**Save layout** validates and writes `floorplan.json` (a timestamped backup goes
+to `<SPECTRE_BASE_DIR>/backups/`). If the node set changed, models are flagged
+stale — retrain. Each floor has `walls`, `doors`, `stairs`, `fixtures`, `labels`
+and `rooms`; `nodes` carry `floor`, `x`, `y`, `z`, `z_offset_ft` and `mac`.
 
 ### 5. Record and train
 
@@ -151,6 +167,7 @@ tools/           build firmware, push OTA, train geometry/unified, eval, install
 contrib/         optional site-specific helpers (router watchdog)
 config/examples/ example floorplan, roster, dataset epoch
 systemd/         user units for collector + viewer
+tests/           python unit tests
 ```
 
 ## Checks
@@ -159,6 +176,7 @@ systemd/         user units for collector + viewer
 python3 tools/check_spdx.py          # licence headers on every code file
 python3 tools/check_privacy.py       # no personal data / MACs / paths in the tree
 python3 -m py_compile viewer/*.py collector/*.py trainer/*.py tools/*.py
+python3 -m unittest discover -s tests
 python3 viewer/geometry.py --floorplan config/examples/floorplan.example.json --selftest
 ```
 
