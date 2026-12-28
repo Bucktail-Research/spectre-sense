@@ -3297,6 +3297,12 @@
         '</div>';
     }).join("");
     host.querySelectorAll("[data-ota]").forEach(b => b.addEventListener("click", () => otaUpdate(b.dataset.ota)));
+    const sel = $("fwCustomNode");
+    if (sel) {
+      const prev = sel.value;
+      sel.innerHTML = nodes.map(n => `<option value="${escHtml(n.id)}">${escHtml(n.label || n.id)}${n.online ? "" : " (offline)"}</option>`).join("") || '<option value="">no paired nodes</option>';
+      if (prev) sel.value = prev;
+    }
   }
 
   async function otaUpdate(nodeId) {
@@ -3406,8 +3412,68 @@
     $("btnSerialSend").addEventListener("click", serialProvision);
     $("btnSerialStatus").addEventListener("click", serialReadStatus);
     $("btnSerialClose").addEventListener("click", serialClose);
+    $("btnAddCustomFlasher").addEventListener("click", addCustomFlasher);
+    $("btnCustomOta").addEventListener("click", customOta);
+    renderCustomFlashers();
     if (navigator.serial && navigator.serial.addEventListener) {
       navigator.serial.addEventListener("disconnect", () => { if (serialLink.port) serialClose(); });
+    }
+  }
+
+
+  // ---- try a build from someone else: custom manifest URL (USB) / custom OTA URL ----
+  function fwCustomFlashers() {
+    try {
+      const arr = JSON.parse(localStorage.getItem("spectreCustomFlashers") || "[]");
+      return Array.isArray(arr) ? arr.filter(u => typeof u === "string" && /^https?:\/\//.test(u)) : [];
+    } catch (err) { return []; }
+  }
+  function renderCustomFlashers() {
+    const host = $("fwCustomFlashers");
+    if (!host) return;
+    const urls = fwCustomFlashers();
+    host.innerHTML = urls.map((u, i) =>
+      "<esp-web-install-button manifest=\"" + escHtml(u) + "\">" +
+      "<button slot=\"activate\" class=\"btn btn-sm btn-ghost\">Flash: " + escHtml((u.split("/").pop() || u).slice(0, 32)) + "</button>" +
+      "<span slot=\"unsupported\" class=\"muted\">Not supported</span></esp-web-install-button>" +
+      "<button class=\"btn btn-sm btn-ghost\" data-rmflasher=\"" + i + "\" title=\"Remove this flasher\">&#x2715;</button>").join("");
+    host.querySelectorAll("[data-rmflasher]").forEach(b => b.addEventListener("click", () => {
+      const next = fwCustomFlashers().filter((_, idx) => idx !== Number(b.dataset.rmflasher));
+      try { localStorage.setItem("spectreCustomFlashers", JSON.stringify(next)); } catch (err) { /* ignore */ }
+      renderCustomFlashers();
+    }));
+  }
+  function addCustomFlasher() {
+    const url = $("fwCustomManifest").value.trim();
+    if (!/^https?:\/\//.test(url)) { showToast("Enter a manifest URL starting with http(s)://", true); return; }
+    const urls = fwCustomFlashers();
+    if (!urls.includes(url)) urls.push(url);
+    try { localStorage.setItem("spectreCustomFlashers", JSON.stringify(urls)); } catch (err) { /* ignore */ }
+    $("fwCustomManifest").value = "";
+    renderCustomFlashers();
+    showToast("Flasher added - press its button to flash a board over USB.");
+  }
+  async function customOta() {
+    const nodeId = $("fwCustomNode").value;
+    const url = $("fwCustomOtaUrl").value.trim();
+    if (!nodeId) { showToast("Pick a node first.", true); return; }
+    if (!/^https?:\/\//.test(url)) { showToast("Enter an OTA image URL starting with http(s)://", true); return; }
+    if (fwState.busy[nodeId]) return;
+    fwState.busy[nodeId] = true;
+    renderFirmwareOta();
+    showToast("Pushing a custom image to " + nodeId + " over Wi-Fi - keep it powered...");
+    try {
+      const res = await apiJson("/api/firmware/ota", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ node: nodeId, url: url })
+      });
+      showToast(nodeId + ": " + (res.fw_before || "?") + " \u2192 " + (res.fw_after || "?"));
+    } catch (err) {
+      showToast("Custom OTA failed: " + err.message, true);
+    } finally {
+      delete fwState.busy[nodeId];
+      renderFirmwareOta();
+      pollLive();
     }
   }
 

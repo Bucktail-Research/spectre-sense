@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "notes": "One entry per firmware variant. key = identifier used by the viewer, HTTP APIs and ESP Web Tools manifests; file = filename stem (spectre-sense-<file>-v<ver>-{ota,merged}.bin); fqbn = arduino-cli board:core:board:options; chip_family = ESP Web Tools chipFamily. Add your own board by copying an entry (build with: tools/build-firmware.sh --target <key>).",
+  "targets": [
+    {
+      "key": "esp32",
+      "label": "ESP32 (classic)",
+      "chip_family": "ESP32",
+      "file": "esp32",
+      "fqbn": "esp32:esp32:esp32:FlashSize=4M,PartitionScheme=default",
+      "notes": "4 MB flash, default OTA partition layout"
+    },
+    {
+      "key": "s3",
+      "label": "ESP32-S3 (DevKit / Heltec)",
+      "chip_family": "ESP32-S3",
+      "file": "s3",
+      "fqbn": "esp32:esp32:esp32s3:FlashSize=8M,PSRAM=disabled,PartitionScheme=default",
+      "notes": "generic 8 MB ESP32-S3 (Heltec WiFi LoRa 32 V3, DevKitC-1, ...)"
+    },
+    {
+      "key": "xiao",
+      "label": "XIAO ESP32-S3",
+      "chip_family": "ESP32-S3",
+      "file": "xiao",
+      "fqbn": "esp32:esp32:XIAO_ESP32S3:PartitionScheme=default_8MB",
+      "notes": "Seeed XIAO ESP32-S3"
+    }
+  ]
+}

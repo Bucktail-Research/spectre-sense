@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Checks, firmware builds, release assets and the GitHub Pages installer.
+name: firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Lints and unit tests
+        run: |
+          python3 tools/check_spdx.py
+          python3 tools/check_privacy.py
+          python3 -m unittest discover -s tests
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install arduino-cli
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR="$RUNNER_TEMP/bin" sh
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install ESP32 Arduino core
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+      - name: Build firmware + installer bundle
+        run: ./tools/build-firmware.sh
+      - name: Upload installer bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: spectre-sense-installer
+          path: firmware/builds/v*/installer/
+      - name: Attach images + manifests to the release (tags)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --title "Spectre-Sense $GITHUB_REF_NAME" \
+              --notes "Firmware images, ESP Web Tools manifests and the browser installer bundle (also published on GitHub Pages)."
+          gh release upload "$GITHUB_REF_NAME" firmware/builds/v*/*.bin firmware/builds/v*/manifest-*.json firmware/builds/v*/SHA256SUMS --clobber
+          BUILDS_DIR=$(dirname "$(find firmware/builds -maxdepth 2 -type d -name installer | head -1)")
+          (cd "$BUILDS_DIR" && zip -qr "$GITHUB_WORKSPACE/spectre-sense-installer-${GITHUB_REF_NAME}.zip" installer)
+          gh release upload "$GITHUB_REF_NAME" "spectre-sense-installer-${GITHUB_REF_NAME}.zip" --clobber
+
+  pages:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download installer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: spectre-sense-installer
+          path: site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

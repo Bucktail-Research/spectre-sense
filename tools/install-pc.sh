@@ -43,6 +43,7 @@ cp -a "$REPO/config/examples/." "$BASE/config/examples/"
 if [ -f "$REPO/firmware/version.h" ]; then
   mkdir -p "$BASE/firmware/builds"
   cp "$REPO/firmware/version.h" "$BASE/firmware/version.h"
+  cp "$REPO/firmware/targets.json" "$BASE/firmware/targets.json"
   for d in "$REPO"/firmware/builds/v*; do
     [ -d "$d" ] || continue
     mkdir -p "$BASE/firmware/builds/$(basename "$d")"

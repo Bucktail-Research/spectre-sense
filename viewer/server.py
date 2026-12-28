@@ -124,11 +124,35 @@ def unpaired_live_nodes(snapshot: dict[str, Any], fp: dict[str, Any]) -> list[di
 
 
 # ------------------------------------------------------------- firmware ------
-FW_VARIANTS: dict[str, dict[str, str]] = {
+_DEFAULT_FW_VARIANTS: dict[str, dict[str, str]] = {
     "esp32": {"label": "ESP32 (classic)", "chip": "ESP32", "file": "esp32"},
     "s3": {"label": "ESP32-S3 (DevKit / Heltec)", "chip": "ESP32-S3", "file": "s3"},
     "xiao": {"label": "XIAO ESP32-S3", "chip": "ESP32-S3", "file": "xiao"},
 }
+
+
+def fw_targets(root: Path | None = None) -> dict[str, dict[str, str]]:
+    """Firmware variants: firmware/targets.json when present, else built-in defaults."""
+    root = root or firmware_root()
+    try:
+        data = json.loads((root / "targets.json").read_text(encoding="utf-8"))
+        out: dict[str, dict[str, str]] = {}
+        for entry in (data.get("targets") or []):
+            if not isinstance(entry, dict):
+                continue
+            key = str(entry.get("key") or "").strip()
+            if not key:
+                continue
+            out[key] = {
+                "label": str(entry.get("label") or key),
+                "chip": str(entry.get("chip_family") or entry.get("chip") or "ESP32"),
+                "file": str(entry.get("file") or key),
+            }
+        if out:
+            return out
+    except (OSError, ValueError):
+        pass
+    return dict(_DEFAULT_FW_VARIANTS)
 
 
 def firmware_root() -> Path:
@@ -159,7 +183,7 @@ def firmware_version(root: Path | None = None) -> str | None:
 
 def firmware_bin_path(variant: str, kind: str = "merged", root: Path | None = None) -> Path | None:
     root = root or firmware_root()
-    meta = FW_VARIANTS.get(variant)
+    meta = fw_targets(root).get(variant)
     ver = firmware_version(root)
     if not meta or not ver or kind not in ("merged", "ota"):
         return None
@@ -177,7 +201,7 @@ def firmware_status() -> dict[str, Any]:
         "root": str(root),
         "variants": {},
     }
-    for key, meta in FW_VARIANTS.items():
+    for key, meta in fw_targets(root).items():
         merged = firmware_bin_path(key, "merged", root)
         ota = firmware_bin_path(key, "ota", root)
         out["variants"][key] = {
@@ -192,7 +216,7 @@ def firmware_status() -> dict[str, Any]:
 
 def firmware_manifest(variant: str) -> dict[str, Any] | None:
     """ESP Web Tools manifest: one merged image flashed at offset 0."""
-    meta = FW_VARIANTS.get(variant)
+    meta = fw_targets().get(variant)
     ver = firmware_version()
     if not meta or not ver or firmware_bin_path(variant, "merged") is None:
         return None
@@ -256,10 +280,10 @@ def ota_push(node_id: str, timeout: float = 90.0) -> dict[str, Any]:
         raise ValueError("node %s did not answer at %s/status: %s" % (node_id, base, exc))
     fw_before = st.get("fw")
     variant = str(st.get("board") or "")
-    if variant not in FW_VARIANTS:
+    if variant not in fw_targets():
         chip = str(st.get("chip") or "")
         variant = "esp32" if chip == "esp32" else ("s3" if chip == "esp32s3" else "")
-    if variant not in FW_VARIANTS:
+    if variant not in fw_targets():
         raise ValueError("cannot determine the board type of %s (%s)" % (node_id, st.get("chip")))
     binf = firmware_bin_path(variant, "ota")
     if binf is None:
@@ -293,6 +317,79 @@ def ota_push(node_id: str, timeout: float = 90.0) -> dict[str, Any]:
             return {"node": node_id, "variant": variant, "fw_before": fw_before,
                     "fw_after": st2.get("fw"), "upload_response": upload_response.strip()[:200]}
     raise ValueError("node %s did not report %s within %ds (last=%s)" % (node_id, target_fw, int(timeout), last))
+
+
+MAX_CUSTOM_OTA = 4 * 1024 * 1024
+
+
+def _ota_upload(base: str, payload: bytes, filename: str) -> str:
+    boundary = "----SpectreSense" + uuid.uuid4().hex
+    b = boundary.encode()
+    body = (b"--" + b + b"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" +
+            filename.encode() + b"\"\r\nContent-Type: application/octet-stream\r\n\r\n" +
+            payload + b"\r\n--" + b + b"--\r\n")
+    req = urllib.request.Request(
+        base + "/update", data=body, method="POST",
+        headers={"Content-Type": "multipart/form-data; boundary=" + boundary,
+                 "Content-Length": str(len(body))})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+
+def ota_push_url(node_id: str, url: str, timeout: float = 90.0) -> dict[str, Any]:
+    """Push a custom OTA image downloaded from a URL (e.g. a fork's release asset)."""
+    url = str(url or "").strip()
+    if not re.match(r"^https?://", url):
+        raise ValueError("url must start with http:// or https://")
+    fp = FLOORPLAN.get_copy()
+    node = (fp.get("nodes") or {}).get(node_id)
+    if not isinstance(node, dict):
+        raise KeyError(node_id)
+    mac = str(node.get("mac") or "").strip().lower()
+    if not mac:
+        raise ValueError("node %s has no MAC in the floorplan" % node_id)
+    entry = (read_latest_snapshot().get("nodes") or {}).get(mac) or {}
+    ip = entry.get("src_ip")
+    if not ip:
+        raise ValueError("node %s has not been heard by the collector yet" % node_id)
+    base = "http://%s:%d" % (ip, int(os.environ.get("SPECTRE_NODE_HTTP_PORT", "8080")))
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "spectre-sense"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = resp.read(MAX_CUSTOM_OTA + 1)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("download failed: %s" % exc)
+    if len(payload) > MAX_CUSTOM_OTA:
+        raise ValueError("image is larger than %d bytes" % MAX_CUSTOM_OTA)
+    if len(payload) < 100_000:
+        raise ValueError("image looks too small (%d bytes)" % len(payload))
+    if payload[0] != 0xE9:
+        raise ValueError("not an ESP firmware image (missing 0xE9 magic byte)")
+    try:
+        st = _http_json(base + "/status")
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("node %s did not answer at %s/status: %s" % (node_id, base, exc))
+    fw_before = st.get("fw")
+    fname = (url.rsplit("/", 1)[-1].split("?")[0] or "custom-ota.bin")[:60]
+    try:
+        upload_response = _ota_upload(base, payload, fname)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("firmware upload to %s failed: %s" % (node_id, exc))
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        time.sleep(1.0)
+        try:
+            st2 = _http_json(base + "/status", timeout=2.0)
+        except Exception:  # noqa: BLE001 - node is rebooting
+            last = None
+            continue
+        last = st2.get("fw")
+        if last and last != fw_before:
+            return {"node": node_id, "fw_before": fw_before, "fw_after": last,
+                    "bytes": len(payload), "upload_response": upload_response.strip()[:200]}
+    raise ValueError("node %s did not come back with a new firmware within %ds (last=%s)"
+                     % (node_id, int(timeout), last))
 
 
 class FloorplanStore:
@@ -2056,8 +2153,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 if not node_id:
                     self._send_json({"error": "node is required"}, status=HTTPStatus.BAD_REQUEST)
                     return
+                url = str(body.get("url") or "").strip()
                 try:
-                    res = ota_push(node_id)
+                    res = ota_push_url(node_id, url) if url else ota_push(node_id)
                 except KeyError:
                     self._send_json({"error": "unknown node " + node_id}, status=HTTPStatus.NOT_FOUND)
                     return

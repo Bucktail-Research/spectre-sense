@@ -82,14 +82,51 @@ viewer at `http://localhost:8090` on the PC that runs it (or serve it over HTTPS
 Over Wi-Fi OTA (step 6) works from any browser.
 
 The panel serves images built once on the server with `arduino-cli` + the ESP32
-Arduino core 3.x (see `tools/build-firmware.sh`):
+Arduino core 3.x. Targets (boards) live in `firmware/targets.json`:
 
 ```bash
-./tools/build-firmware.sh      # -> firmware/builds/vX.Y/spectre-sense-{esp32,s3,xiao}-vX.Y.Z-{ota,merged}.bin
+./tools/build-firmware.sh                  # build every target in firmware/targets.json
+./tools/build-firmware.sh --list           # show targets (key, label, fqbn)
+./tools/build-firmware.sh --target s3      # build only one target (or s3,xiao)
+# -> firmware/builds/vX.Y/: spectre-sense-<file>-vX.Y.Z-{ota,merged}.bin,
+#    manifest-<key>.json (ESP Web Tools), SHA256SUMS and installer/ (publishable bundle)
 ```
 
-`tools/install-pc.sh` copies `version.h` and those images into
-`~/.local/share/spectre-sense/firmware/` so the viewer can offer them.
+`tools/install-pc.sh` copies `version.h`, `targets.json` and those images into
+`~/.local/share/spectre-sense/firmware/` so the viewer can offer them. Adding a
+board = add an entry to `firmware/targets.json` (`key`, `label`, `chip_family`,
+`file`, `fqbn`) and build with `--target <key>`; the viewer reads `targets.json`
+so the new board appears in the Firmware panel, manifests and OTA detection
+automatically.
+
+#### Sharing builds: GitHub Pages installer, Releases, "try someone else's build"
+
+`tools/build-firmware.sh` writes a self-contained **installer bundle** at
+`firmware/builds/vX.Y/installer/` (`index.html` + per-board manifests + images +
+the vendored ESP Web Tools). Drop that folder on any HTTPS host and anybody can
+flash a board from the browser.
+
+The repo's GitHub Actions workflow (`.github/workflows/firmware.yml`) does this
+for you:
+
+* every push/PR runs the lints + unit tests and builds all targets;
+* a push to `main` publishes the installer bundle to **GitHub Pages**
+  (enable *Settings → Pages → Source: GitHub Actions*; the installer is then at
+  `https://<user>.github.io/spectre-sense/`);
+* pushing a tag like `v3.1.2` creates/updates a **GitHub Release** with the
+  OTA + merged images, manifests, `SHA256SUMS` and the installer bundle as a zip.
+
+**Trying a build from someone else** (fork, PR, custom experiment) without
+rebuilding anything:
+
+* *Flasher manifest URL (USB)* — paste the URL of any ESP Web Tools manifest
+  (e.g. a fork's `manifest-s3.json` on Pages/Releases) and press **Add USB
+  flasher**; a button appears and flashes a board over USB from your viewer
+  (kept in browser storage, removable with ✕).
+* *Push custom OTA* — pick an online paired node, paste the URL of an
+  `...-ota.bin`, and the server downloads it (≤4 MB, must start with the ESP
+  image magic `0xE9`), pushes it to the node's `/update` and waits for the node
+  to report a different firmware version.
 
 #### CLI equivalents (optional)
 

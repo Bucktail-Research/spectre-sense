@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 - unreleased
+
+* `firmware/targets.json` is the single source of truth for firmware variants
+  (key, label, chip_family, file, fqbn, notes); the viewer reads it, so a new
+  board target shows up in the Firmware panel, manifests and OTA detection.
+* `tools/build-firmware.sh`: `--list`, `--target <key[,key]>`, `--out`,
+  `--no-installer`; writes per-board `manifest-<key>.json`, `SHA256SUMS` and a
+  self-contained `installer/` bundle (`tools/make_installer.py`) with the
+  vendored ESP Web Tools, ready for any HTTPS host.
+* `.github/workflows/firmware.yml`: lints + unit tests, builds all targets,
+  deploys the installer bundle to GitHub Pages on `main`, and attaches images,
+  manifests, checksums and an installer zip to tagged GitHub Releases.
+* Viewer: "Try a build from someone else" - add an ESP Web Tools manifest URL as
+  a USB flasher (kept in browser storage) and push a custom OTA image from a URL
+  to a paired node (`POST /api/firmware/ota {node, url}`; 4 MB cap, ESP image
+  magic check, waits for a new version).
+* `install-pc.sh` copies `targets.json` next to the images.
+
 ## 0.4.0 - unreleased
 
 * **No-CLI node bring-up**: new Firmware panel in the viewer.

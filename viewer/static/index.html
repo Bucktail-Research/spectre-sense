@@ -6,7 +6,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>Spectre-Sense · Wi-Fi CSI sensing viewer</title>
-  <link rel="stylesheet" href="/styles.css?v=6" />
+  <link rel="stylesheet" href="/styles.css?v=7" />
   <!-- Vendored ESP Web Tools (Apache-2.0): flash ESP boards from the browser over USB. -->
   <script type="module" src="/vendor/esp-web-tools/install-button.js"></script>
   <style>
@@ -227,6 +227,27 @@
 
         <h4 class="fw-sub">3 · Update paired nodes over Wi-Fi (OTA)</h4>
         <div id="fwOtaList" class="disc-list"></div>
+
+        <h4 class="fw-sub">Try a build from someone else</h4>
+        <div class="fw-grid">
+          <label>Flasher manifest URL (USB)
+            <input id="fwCustomManifest" placeholder="https://.../manifest-s3.json" />
+          </label>
+        </div>
+        <div class="fw-row">
+          <button class="btn btn-sm" id="btnAddCustomFlasher">Add USB flasher</button>
+        </div>
+        <div id="fwCustomFlashers" class="fw-buttons"></div>
+        <div class="fw-grid">
+          <label>Node for custom OTA <select id="fwCustomNode"></select></label>
+          <label>OTA image URL
+            <input id="fwCustomOtaUrl" placeholder="https://.../spectre-sense-...-ota.bin" />
+          </label>
+        </div>
+        <div class="fw-row">
+          <button class="btn btn-sm" id="btnCustomOta">Push custom OTA</button>
+        </div>
+        <div class="muted" style="font-size:11.5px">An ESP Web Tools manifest URL (e.g. a fork's Pages/Release build) flashes a board over USB from this page. An OTA image URL is downloaded by the server and pushed to the node over Wi-Fi &mdash; the node must be online and paired.</div>
       </div>
     </section>
 
@@ -438,6 +459,6 @@
     </section>
   </main>
 
-  <script src="/app.js?v=12"></script>
+  <script src="/app.js?v=13"></script>
 </body>
 </html>
