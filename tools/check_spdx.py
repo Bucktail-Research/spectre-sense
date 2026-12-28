@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIP_DIRS = {".git", "builds", "__pycache__", ".venv", "venv", "LICENSES"}
+SKIP_DIRS = {".git", "builds", "__pycache__", ".venv", "venv", "LICENSES", "vendor"}  # vendor: third-party bundles
 CODE_SUFFIXES = {".py", ".sh", ".ino", ".h", ".c", ".cpp", ".js", ".css", ".service", ".timer"}
 NEEDLE = "SPDX-License-Identifier: GPL-3.0-or-later"
 

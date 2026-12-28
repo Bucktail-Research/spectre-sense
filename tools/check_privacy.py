@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-SKIP_DIRS = {".git", "builds", "__pycache__", ".venv", "venv", "node_modules"}
+SKIP_DIRS = {".git", "build", "builds", "__pycache__", ".venv", "venv", "node_modules"}
 SKIP_FILES = {"LICENSE", "LICENSES", "CODE_OF_CONDUCT.md", "check_privacy.py"}
 BINARY_SUFFIXES = {".bin", ".joblib", ".png", ".jpg", ".jpeg", ".ico", ".gz", ".zip", ".elf", ".map"}
 

@@ -2280,6 +2280,7 @@
       renderLiveMeta();
       renderAiLive();
       renderAll();
+      renderFirmwareOta();
     } catch (err) {
       $("liveDot").className = "brand-dot stale";
       $("collectorStatus").textContent = "Disconnected from viewer API";
@@ -3076,6 +3077,7 @@
     }
     renderDiscovery();
     if (layoutActive()) renderLayoutDiscovered();
+    renderFirmwareOta();
   }
 
   function discoverySig() {
@@ -3209,12 +3211,215 @@
     showToast("Added " + id + " \u2014 drag it into place, then Save layout.");
   }
 
+  // =====================================================================
+  // Firmware: browser flashing (ESP Web Tools), USB provisioning, LAN OTA
+  // =====================================================================
+  const serialLink = { port: null, reader: null, writer: null, reading: false };
+  const fwState = { status: null, info: null, busy: {} };
+
+  function fwLog(line) {
+    const el = $("fwLog");
+    if (!el) return;
+    el.textContent = (el.textContent ? el.textContent + "\n" : "") + line;
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function fwUsbSupported() {
+    return ("serial" in navigator) && window.isSecureContext !== false;
+  }
+
+  async function loadFirmware() {
+    try {
+      const st = await apiJson("/api/firmware/status");
+      fwState.status = st;
+      if (!fwState.info) {
+        try { fwState.info = await apiJson("/api/info"); } catch (err) { /* optional */ }
+      }
+      renderFirmware();
+    } catch (err) { /* keep previous state */ }
+  }
+
+  function renderFirmware() {
+    const st = fwState.status;
+    const head = $("fwStatusText");
+    if (!head) return;
+    head.textContent = st && st.version ? ("firmware v" + st.version) : "no firmware build on the server";
+    const host = $("fwFlashButtons");
+    const note = $("fwFlashNote");
+    const usbOk = fwUsbSupported();
+    if (!st || !st.version) {
+      host.innerHTML = "";
+      note.textContent = "Build the images once on the server: tools/build-firmware.sh (writes firmware/builds/vX.Y/*-merged.bin and *-ota.bin).";
+    } else if (!usbOk) {
+      host.innerHTML = "";
+      note.textContent = "Browser flashing and USB provisioning need Chrome or Edge on a secure page: open the viewer at http://localhost:" +
+        (location.port || "8090") + " on this PC (or serve it over HTTPS). Over Wi-Fi OTA still works below.";
+    } else {
+      host.innerHTML = Object.values(st.variants || {}).map(v => v.merged
+        ? "<esp-web-install-button manifest=\"/api/firmware/manifest?variant=" + encodeURIComponent(v.key) + "\">" +
+          "<button slot=\"activate\" class=\"btn btn-sm btn-primary\">Flash " + escHtml(v.label) + "</button>" +
+          "<span slot=\"unsupported\" class=\"muted\">Not supported in this browser</span>" +
+          "<span slot=\"not-allowed\" class=\"muted\">Needs a secure page</span></esp-web-install-button>"
+        : "<span class=\"muted\">" + escHtml(v.label) + ": no image built</span>").join("");
+      note.textContent = "Plug the board in over USB, pick its model, then follow the browser dialog. A fresh flash erases the board's settings - provision it in step 2.";
+    }
+    $("btnSerialConnect").disabled = !usbOk;
+    if (fwState.info && $("fwDest") && !$("fwDest").value) {
+      const ip = (fwState.info.lan_ips || [])[0];
+      if (ip) $("fwDest").value = ip;
+    }
+    renderFirmwareOta();
+  }
+
+  function renderFirmwareOta() {
+    const host = $("fwOtaList");
+    if (!host) return;
+    const st = fwState.status;
+    const nodes = Object.values((state.live && state.live.nodes) || {}).filter(n => (n.kind || "mesh") === "mesh");
+    const sig = JSON.stringify([nodes.map(n => [n.id, !!n.online, n.fw, n.label]), fwState.busy, st && st.target_fw]);
+    if (renderFirmwareOta._sig === sig) return;
+    renderFirmwareOta._sig = sig;
+    if (!st || !st.target_fw) { host.innerHTML = '<div class="muted">No firmware build on the server yet.</div>'; return; }
+    if (!Object.values(st.variants || {}).some(v => v.ota)) {
+      host.innerHTML = '<div class="muted">No OTA images built yet (tools/build-firmware.sh).</div>';
+      return;
+    }
+    if (!nodes.length) { host.innerHTML = '<div class="muted">No paired nodes yet — pair a discovered node first.</div>'; return; }
+    host.innerHTML = nodes.map(n => {
+      const upToDate = String(n.fw || "") === st.target_fw;
+      const busy = !!fwState.busy[n.id];
+      return '<div class="disc-row"><span class="dot ' + (n.online ? "on" : "off") + '"></span>' +
+        '<div class="disc-main"><strong>' + escHtml(n.label || n.id) + '</strong>' +
+        '<span class="disc-meta">' + escHtml((n.fw || "no firmware reported") + (n.online ? "" : " \u00b7 offline")) + '</span></div>' +
+        (upToDate ? '<span class="muted">up to date</span>'
+          : '<button class="btn btn-sm btn-primary" data-ota="' + escHtml(n.id) + '"' + ((!n.online || busy) ? ' disabled' : '') + '>' +
+            (busy ? 'Updating\u2026' : 'Update') + '</button>') +
+        '</div>';
+    }).join("");
+    host.querySelectorAll("[data-ota]").forEach(b => b.addEventListener("click", () => otaUpdate(b.dataset.ota)));
+  }
+
+  async function otaUpdate(nodeId) {
+    if (fwState.busy[nodeId]) return;
+    fwState.busy[nodeId] = true;
+    renderFirmwareOta();
+    showToast("Updating " + nodeId + " over Wi-Fi \u2014 keep it powered, this takes a minute\u2026");
+    try {
+      const res = await apiJson("/api/firmware/ota", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ node: nodeId })
+      });
+      showToast(nodeId + " updated: " + (res.fw_before || "?") + " \u2192 " + (res.fw_after || "?"));
+    } catch (err) {
+      showToast("Update failed for " + nodeId + ": " + err.message, true);
+    } finally {
+      delete fwState.busy[nodeId];
+      renderFirmwareOta();
+      pollLive();
+    }
+  }
+
+  // ---- USB serial provisioning (Web Serial, 115200 baud, same commands as the CLI) ----
+  async function serialConnect() {
+    if (!fwUsbSupported()) { showToast("USB serial needs Chrome/Edge on a secure page (http://localhost:8090).", true); return; }
+    try {
+      serialLink.port = await navigator.serial.requestPort();
+      await serialLink.port.open({ baudRate: 115200 });
+      serialLink.writer = serialLink.port.writable.getWriter();
+      serialLink.reading = true;
+      serialReadLoop();
+      $("btnSerialSend").disabled = false;
+      $("btnSerialStatus").disabled = false;
+      $("btnSerialClose").disabled = false;
+      fwLog("\u2014 connected \u2014");
+    } catch (err) {
+      serialLink.port = null;
+      showToast("Serial connect failed: " + err.message, true);
+    }
+  }
+
+  async function serialReadLoop() {
+    const dec = new TextDecoder();
+    let buf = "";
+    while (serialLink.port && serialLink.port.readable && serialLink.reading) {
+      serialLink.reader = serialLink.port.readable.getReader();
+      try {
+        for (;;) {
+          const chunk = await serialLink.reader.read();
+          if (chunk.done) break;
+          buf += dec.decode(chunk.value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (line) fwLog(line);
+          }
+        }
+      } catch (err) { /* port closed while reading */ }
+      finally { try { serialLink.reader.releaseLock(); } catch (e) { /* ignore */ } }
+    }
+  }
+
+  async function serialWrite(text, delayMs) {
+    if (!serialLink.writer) throw new Error("serial not connected");
+    await serialLink.writer.write(new TextEncoder().encode(text));
+    if (delayMs) await new Promise(r => setTimeout(r, delayMs));
+  }
+
+  async function serialProvision() {
+    const ssid = $("fwSsid").value.trim();
+    const pass = $("fwPass").value;
+    const name = $("fwName").value.trim();
+    const dest = $("fwDest").value.trim();
+    const port = $("fwPort").value.trim() || "41235";
+    if (!ssid) { showToast("Enter the Wi-Fi SSID first.", true); return; }
+    if (!dest) { showToast("Enter this PC's address as the server (destination).", true); return; }
+    try {
+      await serialWrite("WIFI " + ssid + "\t" + pass + "\n", 200);
+      if (name) await serialWrite("NAME " + name + "\n", 200);
+      await serialWrite("DEST " + dest + " " + port + "\n", 200);
+      await serialWrite("STATUS\n", 0);
+      showToast("Sent Wi-Fi, name and server address \u2014 check the log below.");
+    } catch (err) {
+      showToast("Serial send failed: " + err.message, true);
+    }
+  }
+
+  async function serialReadStatus() {
+    try { await serialWrite("STATUS\n", 0); } catch (err) { showToast("Serial send failed: " + err.message, true); }
+  }
+
+  async function serialClose() {
+    serialLink.reading = false;
+    try { if (serialLink.reader) await serialLink.reader.cancel(); } catch (e) { /* ignore */ }
+    try { if (serialLink.writer) { serialLink.writer.releaseLock(); serialLink.writer = null; } } catch (e) { /* ignore */ }
+    try { if (serialLink.port) { await serialLink.port.close(); serialLink.port = null; } } catch (e) { /* ignore */ }
+    $("btnSerialSend").disabled = true;
+    $("btnSerialStatus").disabled = true;
+    $("btnSerialClose").disabled = true;
+    fwLog("\u2014 disconnected \u2014");
+  }
+
+  function initFirmwareUi() {
+    if (!$("btnSerialConnect")) return;
+    $("btnSerialConnect").addEventListener("click", serialConnect);
+    $("btnSerialSend").addEventListener("click", serialProvision);
+    $("btnSerialStatus").addEventListener("click", serialReadStatus);
+    $("btnSerialClose").addEventListener("click", serialClose);
+    if (navigator.serial && navigator.serial.addEventListener) {
+      navigator.serial.addEventListener("disconnect", () => { if (serialLink.port) serialClose(); });
+    }
+  }
+
   window.addEventListener("resize", renderAll);
 
   (async function init() {
     try {
       await loadFloorplan();
       initLayoutEditor();
+      initFirmwareUi();
+      loadFirmware();
+      setInterval(loadFirmware, 5000);
       try {
         const rr = await apiJson("/api/roster");
         state.roster = rr.roster || [];

@@ -39,6 +39,16 @@ cp "$REPO/viewer/server.py" "$REPO/viewer/csi_features.py" "$REPO/viewer/geometr
 [ -f "$VIEW/floorplan.json" ] || cp "$REPO/config/examples/floorplan.example.json" "$VIEW/floorplan.json"
 cp -a "$REPO/viewer/static/." "$VIEW/static/"
 cp -a "$REPO/config/examples/." "$BASE/config/examples/"
+# Firmware images for the browser flasher and LAN OTA (built by tools/build-firmware.sh).
+if [ -f "$REPO/firmware/version.h" ]; then
+  mkdir -p "$BASE/firmware/builds"
+  cp "$REPO/firmware/version.h" "$BASE/firmware/version.h"
+  for d in "$REPO"/firmware/builds/v*; do
+    [ -d "$d" ] || continue
+    mkdir -p "$BASE/firmware/builds/$(basename "$d")"
+    cp "$d"/*-merged.bin "$d"/*-ota.bin "$BASE/firmware/builds/$(basename "$d")/" 2>/dev/null || true
+  done
+fi
 cp "$REPO/viewer/spectre_paths.py" "$BIN/"
 cp "$REPO/collector/spectre-sense-collector.py" "$BIN/"
 cp "$REPO/trainer/spectre-sense-train.py" "$BIN/"

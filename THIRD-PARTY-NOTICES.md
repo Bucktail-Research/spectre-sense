@@ -23,7 +23,7 @@ compiled by the user with the Arduino toolchain.
 | Arduino-ESP32 core | LGPL-2.1 | linked into the firmware images |
 | ESP-IDF | Apache-2.0 | linked into the firmware images |
 | Espressif Wi-Fi/BT precompiled libraries | Espressif licence | included in the Arduino core |
-| ESP Web Tools (only if you host the optional browser installer page) | Apache-2.0 | loaded by the web page, not bundled |
+| ESP Web Tools 10.4.0 (browser flashing) | Apache-2.0 | **vendored** unmodified in `viewer/static/vendor/esp-web-tools/` (see its README + LICENSE) |
 
 Build-time tools only (not distributed): `arduino-cli` and `esptool` (GPL-2.0 and
 GPL-2.0 respectively), `arduino-esp32` platform files.

@@ -16,11 +16,14 @@ import json
 import math
 import mimetypes
 import os
+import re
+import socket
 import subprocess
 import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 import zipfile
 from collections import deque
@@ -118,6 +121,178 @@ def unpaired_live_nodes(snapshot: dict[str, Any], fp: dict[str, Any]) -> list[di
         })
     out.sort(key=lambda d: (not d["online"], str(d["name"]).lower()))
     return out
+
+
+# ------------------------------------------------------------- firmware ------
+FW_VARIANTS: dict[str, dict[str, str]] = {
+    "esp32": {"label": "ESP32 (classic)", "chip": "ESP32", "file": "esp32"},
+    "s3": {"label": "ESP32-S3 (DevKit / Heltec)", "chip": "ESP32-S3", "file": "s3"},
+    "xiao": {"label": "XIAO ESP32-S3", "chip": "ESP32-S3", "file": "xiao"},
+}
+
+
+def firmware_root() -> Path:
+    """Directory holding version.h and builds/vX.Y/*.bin (installed copy or repo)."""
+    env = os.environ.get("SPECTRE_FIRMWARE_DIR")
+    if env:
+        return Path(env).expanduser()
+    for cand in (BASE_DIR / "firmware", Path(__file__).resolve().parent.parent / "firmware"):
+        if cand.is_dir():
+            return cand
+    return BASE_DIR / "firmware"
+
+
+def firmware_version(root: Path | None = None) -> str | None:
+    root = root or firmware_root()
+    try:
+        text = (root / "version.h").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    parts = []
+    for key in ("MAJOR", "MINOR", "PATCH"):
+        m = re.search(r"#define\s+SPECTRE_FW_%s\s+(\d+)" % key, text)
+        if not m:
+            return None
+        parts.append(m.group(1))
+    return ".".join(parts)
+
+
+def firmware_bin_path(variant: str, kind: str = "merged", root: Path | None = None) -> Path | None:
+    root = root or firmware_root()
+    meta = FW_VARIANTS.get(variant)
+    ver = firmware_version(root)
+    if not meta or not ver or kind not in ("merged", "ota"):
+        return None
+    path = (root / "builds" / ("v" + ".".join(ver.split(".")[:2])) /
+            ("spectre-sense-%s-v%s-%s.bin" % (meta["file"], ver, kind)))
+    return path if path.is_file() else None
+
+
+def firmware_status() -> dict[str, Any]:
+    root = firmware_root()
+    ver = firmware_version(root)
+    out: dict[str, Any] = {
+        "version": ver,
+        "target_fw": ("spectre-sense-v" + ver) if ver else None,
+        "root": str(root),
+        "variants": {},
+    }
+    for key, meta in FW_VARIANTS.items():
+        merged = firmware_bin_path(key, "merged", root)
+        ota = firmware_bin_path(key, "ota", root)
+        out["variants"][key] = {
+            "key": key, "label": meta["label"], "chip": meta["chip"],
+            "merged": merged.name if merged else None,
+            "merged_size": merged.stat().st_size if merged else 0,
+            "ota": ota.name if ota else None,
+            "ota_size": ota.stat().st_size if ota else 0,
+        }
+    return out
+
+
+def firmware_manifest(variant: str) -> dict[str, Any] | None:
+    """ESP Web Tools manifest: one merged image flashed at offset 0."""
+    meta = FW_VARIANTS.get(variant)
+    ver = firmware_version()
+    if not meta or not ver or firmware_bin_path(variant, "merged") is None:
+        return None
+    return {
+        "name": "Spectre-Sense (%s)" % meta["label"],
+        "version": ver,
+        "new_install_prompt_erase": True,
+        "builds": [{
+            "chipFamily": meta["chip"],
+            "parts": [{"path": "/api/firmware/bin?variant=%s&kind=merged" % variant, "offset": 0}],
+        }],
+    }
+
+
+def _lan_ips() -> list[str]:
+    ips: list[str] = []
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))  # routing lookup only; no packet is sent
+        ip = sock.getsockname()[0]
+        sock.close()
+        if ip and not ip.startswith("127."):
+            ips.append(ip)
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
+
+
+def _http_json(url: str, timeout: float = 3.0) -> dict[str, Any]:
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def ota_push(node_id: str, timeout: float = 90.0) -> dict[str, Any]:
+    """Push the OTA image to a paired node over the LAN and wait for its reboot."""
+    fp = FLOORPLAN.get_copy()
+    node = (fp.get("nodes") or {}).get(node_id)
+    if not isinstance(node, dict):
+        raise KeyError(node_id)
+    mac = str(node.get("mac") or "").strip().lower()
+    if not mac:
+        raise ValueError("node %s has no MAC in the floorplan" % node_id)
+    target_fw = firmware_status().get("target_fw")
+    if not target_fw:
+        raise ValueError("no firmware build found on the server - run tools/build-firmware.sh first")
+    entry = (read_latest_snapshot().get("nodes") or {}).get(mac) or {}
+    ip = entry.get("src_ip")
+    if not ip:
+        raise ValueError("node %s has not been heard by the collector yet" % node_id)
+    base = "http://%s:%d" % (ip, int(os.environ.get("SPECTRE_NODE_HTTP_PORT", "8080")))
+    try:
+        st = _http_json(base + "/status")
+    except Exception as exc:  # noqa: BLE001 - report any connection problem to the UI
+        raise ValueError("node %s did not answer at %s/status: %s" % (node_id, base, exc))
+    fw_before = st.get("fw")
+    variant = str(st.get("board") or "")
+    if variant not in FW_VARIANTS:
+        chip = str(st.get("chip") or "")
+        variant = "esp32" if chip == "esp32" else ("s3" if chip == "esp32s3" else "")
+    if variant not in FW_VARIANTS:
+        raise ValueError("cannot determine the board type of %s (%s)" % (node_id, st.get("chip")))
+    binf = firmware_bin_path(variant, "ota")
+    if binf is None:
+        raise ValueError("no OTA image for %s (%s)" % (variant, target_fw))
+    payload = binf.read_bytes()
+    boundary = "----SpectreSense" + uuid.uuid4().hex
+    b = boundary.encode()
+    body = (b"--" + b + b"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" +
+            binf.name.encode() + b"\"\r\nContent-Type: application/octet-stream\r\n\r\n" +
+            payload + b"\r\n--" + b + b"--\r\n")
+    req = urllib.request.Request(
+        base + "/update", data=body, method="POST",
+        headers={"Content-Type": "multipart/form-data; boundary=" + boundary,
+                 "Content-Length": str(len(body))})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            upload_response = resp.read().decode("utf-8", "replace")
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("firmware upload to %s failed: %s" % (node_id, exc))
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        time.sleep(1.0)
+        try:
+            st2 = _http_json(base + "/status", timeout=2.0)
+        except Exception:  # noqa: BLE001 - node is rebooting
+            last = None
+            continue
+        last = st2.get("fw")
+        if st2.get("fw") == target_fw:
+            return {"node": node_id, "variant": variant, "fw_before": fw_before,
+                    "fw_after": st2.get("fw"), "upload_response": upload_response.strip()[:200]}
+    raise ValueError("node %s did not report %s within %ds (last=%s)" % (node_id, target_fw, int(timeout), last))
 
 
 class FloorplanStore:
@@ -1796,6 +1971,30 @@ class ViewerHandler(BaseHTTPRequestHandler):
             fp["rev"] = fps.floorplan_rev(fp)
             self._send_json(fp)
             return
+        if path == "/api/firmware/status":
+            self._send_json(firmware_status())
+            return
+        if path == "/api/firmware/manifest":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            man = firmware_manifest((q.get("variant") or [""])[0])
+            if man is None:
+                self._send_json({"error": "no merged firmware build for that variant - run tools/build-firmware.sh"},
+                                status=HTTPStatus.NOT_FOUND)
+                return
+            self._send_json(man)
+            return
+        if path == "/api/firmware/bin":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            binf = firmware_bin_path((q.get("variant") or [""])[0], (q.get("kind") or ["merged"])[0])
+            if binf is None:
+                self._send_json({"error": "firmware binary not found"}, status=HTTPStatus.NOT_FOUND)
+                return
+            self._send_bytes(binf.read_bytes(), "application/octet-stream",
+                             extra_headers={"Content-Disposition": 'attachment; filename="%s"' % binf.name})
+            return
+        if path == "/api/info":
+            self._send_json({"hostname": socket.gethostname(), "lan_ips": _lan_ips(), "port": PORT})
+            return
         if path == "/api/discovery":
             snap = read_latest_snapshot()
             fp = FLOORPLAN.get_copy()
@@ -1851,6 +2050,22 @@ class ViewerHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         try:
+            if path == "/api/firmware/ota":
+                body = self._read_json_body()
+                node_id = str(body.get("node") or body.get("id") or "")
+                if not node_id:
+                    self._send_json({"error": "node is required"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    res = ota_push(node_id)
+                except KeyError:
+                    self._send_json({"error": "unknown node " + node_id}, status=HTTPStatus.NOT_FOUND)
+                    return
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json(dict({"ok": True}, **res))
+                return
             if path == "/api/floorplan/pair":
                 body = self._read_json_body()
                 pairs_before = FLOORPLAN.canonical_link_pairs()

@@ -56,7 +56,7 @@ BIN_DIR = Path(os.environ.get(
     str(REPO / "firmware" / "builds" / ("v" + ".".join(FW_VERSION.split(".")[:2])))))
 BIN_FILES = {
     "s3": BIN_DIR / ("spectre-sense-s3-v%s-ota.bin" % FW_VERSION),
-    "xiao": BIN_DIR / ("spectre-sense-xiao-s3-v%s-ota.bin" % FW_VERSION),
+    "xiao": BIN_DIR / ("spectre-sense-xiao-v%s-ota.bin" % FW_VERSION),
     "esp32": BIN_DIR / ("spectre-sense-esp32-v%s-ota.bin" % FW_VERSION),
 }
 

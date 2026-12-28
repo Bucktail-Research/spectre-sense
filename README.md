@@ -54,33 +54,7 @@ frames and ping the gateway. Put at least 3 nodes per floor you want to watch.
 
 ## Quick start
 
-### 1. Build the firmware
-
-Requires `arduino-cli` with the ESP32 Arduino core 3.x (see `tools/build-firmware.sh`).
-
-```bash
-./tools/build-firmware.sh
-# -> firmware/builds/vX.Y/spectre-sense-{esp32,s3,xiao}-vX.Y.Z-{ota,merged}.bin
-```
-
-`-merged.bin` is for flashing a blank board over USB (`esptool write_flash 0x0 merged.bin`
-on ESP32-S3/C3 — see the script), `-ota.bin` is what `tools/push-ota.py` uploads.
-
-### 2. Provision each node
-
-Over USB serial at 115200 baud (JSON replies):
-
-```
-WIFI <ssid>\t<password>
-NAME node-2
-DEST <pc-ip> 41235
-STATUS
-```
-
-Or over HTTP: `curl -X POST http://<node>:8080/config -d 'ssid=...&pass=...&dest_ip=...&dest_port=41235'`.
-Settings persist in NVS; OTA updates keep them.
-
-### 3. Install the PC stack
+### 1. Install the PC stack
 
 ```bash
 ./tools/install-pc.sh          # copies code to ~/.local/share/spectre-sense,
@@ -89,7 +63,47 @@ Settings persist in NVS; OTA updates keep them.
 
 Viewer: <http://localhost:8090>. Logs: `journalctl --user -u spectre-sense-viewer -f`.
 
-### 4. Describe your rooms (layout editor)
+### 2. Flash and provision a node (browser - no CLI needed)
+
+The viewer's **Firmware, flashing & provisioning** panel does the whole bring-up:
+
+1. **Flash a board over USB** - plug in a blank node, press *Flash ESP32 (classic)* /
+   *ESP32-S3* / *XIAO ESP32-S3* and follow the browser dialog (ESP Web Tools writes
+   the merged image over Web Serial; a fresh flash erases the board's settings).
+2. **Set Wi-Fi, name and server over USB** - connect the board, fill in the SSID and
+   password, a node name (e.g. `s3-1`) and the server address (pre-filled with this
+   PC's LAN IP - the *server* is the PC running the collector), then
+   *Connect USB serial* -> *Send to node*. The log shows the node's JSON replies;
+   *Read status* prints its current configuration.
+3. Open **Discover nodes** and press **Pair** (see 4b), then place the node in **Layout** (4).
+
+Flashing and USB provisioning need **Chrome or Edge on a secure page**, so open the
+viewer at `http://localhost:8090` on the PC that runs it (or serve it over HTTPS).
+Over Wi-Fi OTA (step 6) works from any browser.
+
+The panel serves images built once on the server with `arduino-cli` + the ESP32
+Arduino core 3.x (see `tools/build-firmware.sh`):
+
+```bash
+./tools/build-firmware.sh      # -> firmware/builds/vX.Y/spectre-sense-{esp32,s3,xiao}-vX.Y.Z-{ota,merged}.bin
+```
+
+`tools/install-pc.sh` copies `version.h` and those images into
+`~/.local/share/spectre-sense/firmware/` so the viewer can offer them.
+
+#### CLI equivalents (optional)
+
+```
+# USB serial at 115200 baud, JSON replies:   # HTTP once the node is on Wi-Fi:
+WIFI <ssid>	<password>                       curl -X POST http://<node>:8080/config \
+NAME node-2                                     -d 'ssid=...&pass=...&dest_ip=...&dest_port=41235'
+DEST <pc-ip> 41235
+STATUS
+```
+
+Settings persist in NVS; OTA updates keep them.
+
+### 3. Describe your rooms (layout editor)
 
 Open the viewer and press **Layout** in the toolbar — or copy the example JSON
 and edit it by hand:
@@ -119,7 +133,7 @@ to `<SPECTRE_BASE_DIR>/backups/`). If the node set changed, models are flagged
 stale — retrain. Each floor has `walls`, `doors`, `stairs`, `fixtures`, `labels`
 and `rooms`; `nodes` carry `floor`, `x`, `y`, `z`, `z_offset_ft` and `mac`.
 
-### 4b. Pair discovered nodes
+### 4. Pair discovered nodes
 
 Once a node has Wi-Fi + `DEST` configured it starts sending `CSM3` packets and the
 collector writes it to `latest.json` (keyed by its MAC). The viewer's **Discover
@@ -154,7 +168,7 @@ API: `GET /api/discovery`, `POST /api/floorplan/pair` (`{mac, name?, floor?, x?,
 Models and sessions stay in `~/.local/share/spectre-sense/{models,training}` —
 never commit them.
 
-### 6. Firmware updates over the air
+### 6. Firmware updates over the air (OTA)
 
 ```bash
 ./tools/push-ota.py --list        # nodes seen by the collector
@@ -164,6 +178,7 @@ never commit them.
 
 The target version is read from `firmware/version.h`; the per-board variant is
 taken from the node's `/status` (`board`).
+
 
 ## Configuration
 

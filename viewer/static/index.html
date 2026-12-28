@@ -6,7 +6,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>Spectre-Sense · Wi-Fi CSI sensing viewer</title>
-  <link rel="stylesheet" href="/styles.css?v=5" />
+  <link rel="stylesheet" href="/styles.css?v=6" />
+  <!-- Vendored ESP Web Tools (Apache-2.0): flash ESP boards from the browser over USB. -->
+  <script type="module" src="/vendor/esp-web-tools/install-button.js"></script>
   <style>
     .roster-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
     .subj-chip { display: inline-flex; align-items: center; gap: 5px; border: 1.5px solid var(--sc, #64748b); background: rgba(15, 23, 42, 0.6);
@@ -192,6 +194,39 @@
       </div>
       <div class="canvas3d-box">
         <canvas id="canvas3d"></canvas>
+      </div>
+    </section>
+
+    <!-- Firmware flashing, USB provisioning and LAN OTA -->
+    <section class="panels-grid" id="firmwareSection">
+      <div class="card">
+        <div class="card-head">
+          <h3>Firmware, flashing &amp; provisioning</h3>
+          <span class="muted" id="fwStatusText">Checking…</span>
+        </div>
+
+        <h4 class="fw-sub">1 · Flash a board over USB (browser)</h4>
+        <div id="fwFlashButtons" class="fw-buttons"></div>
+        <div class="muted" id="fwFlashNote"></div>
+
+        <h4 class="fw-sub">2 · Set Wi-Fi, name and server over USB</h4>
+        <div class="fw-grid">
+          <label>Wi-Fi SSID <input id="fwSsid" autocomplete="off" /></label>
+          <label>Wi-Fi password <input id="fwPass" type="password" autocomplete="off" /></label>
+          <label>Node name <input id="fwName" placeholder="e.g. s3-1" /></label>
+          <label>Server (this PC) <input id="fwDest" placeholder="this PC LAN IP" /></label>
+          <label>UDP port <input id="fwPort" value="41235" /></label>
+        </div>
+        <div class="fw-row">
+          <button class="btn btn-primary btn-sm" id="btnSerialConnect">Connect USB serial</button>
+          <button class="btn btn-sm" id="btnSerialSend" disabled>Send to node</button>
+          <button class="btn btn-ghost btn-sm" id="btnSerialStatus" disabled>Read status</button>
+          <button class="btn btn-ghost btn-sm" id="btnSerialClose" disabled>Disconnect</button>
+        </div>
+        <pre class="fw-log" id="fwLog"></pre>
+
+        <h4 class="fw-sub">3 · Update paired nodes over Wi-Fi (OTA)</h4>
+        <div id="fwOtaList" class="disc-list"></div>
       </div>
     </section>
 
@@ -403,6 +438,6 @@
     </section>
   </main>
 
-  <script src="/app.js?v=11"></script>
+  <script src="/app.js?v=12"></script>
 </body>
 </html>

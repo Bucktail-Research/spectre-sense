@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 - unreleased
+
+* **No-CLI node bring-up**: new Firmware panel in the viewer.
+  - Flash a blank board from the browser over USB (vendored ESP Web Tools +
+    merged images served by the viewer: `GET /api/firmware/manifest`, `/api/firmware/bin`).
+  - Provision Wi-Fi SSID/password, node name and the PC destination over USB
+    serial (Web Serial -> the firmware's `WIFI`/`NAME`/`DEST`/`STATUS` commands).
+  - Update paired nodes over Wi-Fi from the browser (`POST /api/firmware/ota`),
+    with per-node board detection via `/status` and version confirmation.
+* `GET /api/firmware/status`, `GET /api/info` (LAN IP hint for DEST).
+* `tools/install-pc.sh` copies `firmware/version.h` and built images into
+  `$BASE/firmware/`; `tools/push-ota.py` XIAO file name aligned with the build script.
+* ESP Web Tools 10.4.0 vendored in `viewer/static/vendor/esp-web-tools/` (Apache-2.0).
+
 ## 0.3.0 - unreleased
 
 * **Node discovery & pairing**: `GET /api/discovery` lists MACs the collector hears
