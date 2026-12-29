@@ -16,6 +16,8 @@
 #include <Update.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
+#include <esp_attr.h>
+#include <freertos/task.h>
 #include <esp_wifi.h>
 #include <esp_now.h>
 #include <esp_mac.h>
@@ -752,6 +754,13 @@ static void ota_resume_radio() {
   }
 }
 
+// Last loop step (survives a watchdog/panic reset in RTC memory): 1 serial, 2 http,
+// 3 wifi check, 4 frame processing, 5 beacon/udp, 6 ota, 0 end-of-loop.
+RTC_NOINIT_ATTR uint32_t g_rtc_step;
+RTC_NOINIT_ATTR uint32_t g_rtc_loops;
+RTC_NOINIT_ATTR uint32_t g_rtc_ms;
+static uint32_t g_prev_step = 0, g_prev_loops = 0, g_prev_ms = 0;
+
 static const char *chip_name() {
 #if CONFIG_IDF_TARGET_ESP32S3
   return "esp32s3";
@@ -794,15 +803,17 @@ static const char *board_name() {
 
 static void http_status() {
   const esp_partition_t *run = esp_ota_get_running_partition();
-  char buf[820];
+  static char buf[900];  // static: keep ~900 bytes off the loop-task stack
   snprintf(buf, sizeof(buf),
-           "{\"node\":\"%s\",\"fw\":\"%s\",\"chip\":\"%s\",\"board\":\"%s\",\"reset\":\"%s\",\"mac\":\"%s\",\"ip\":\"%s\",\"ch\":%d,\"heap\":%lu,\"peers\":%d,\"mesh_peers\":%d,\"uptime_ms\":%lu,\"wifi\":%s,\"csi\":%s,\"partition\":\"%s\",\"beacon_ms\":%u,\"ping_ms\":%u,\"udp_ms\":%u,\"espnow_tx\":%lu,\"espnow_rx\":%lu,\"udp_tx\":%lu,\"udp_fail\":%lu,\"cb_total\":%lu,\"drop\":%lu}",
+           "{\"node\":\"%s\",\"fw\":\"%s\",\"chip\":\"%s\",\"board\":\"%s\",\"reset\":\"%s\",\"mac\":\"%s\",\"ip\":\"%s\",\"ch\":%d,\"heap\":%lu,\"peers\":%d,\"mesh_peers\":%d,\"uptime_ms\":%lu,\"wifi\":%s,\"csi\":%s,\"partition\":\"%s\",\"beacon_ms\":%u,\"ping_ms\":%u,\"udp_ms\":%u,\"espnow_tx\":%lu,\"espnow_rx\":%lu,\"udp_tx\":%lu,\"udp_fail\":%lu,\"cb_total\":%lu,\"drop\":%lu,\"stack\":%u,\"prev_step\":%u,\"prev_loops\":%lu,\"prev_ms\":%lu}",
            g_name.c_str(), FW_VERSION, chip_name(), board_name(), reset_reason_str(), mac_str(g_self).c_str(), WiFi.localIP().toString().c_str(), WiFi.channel(),
            (unsigned long)ESP.getFreeHeap(), count_used_peers(), g_nmesh, (unsigned long)millis(),
            WiFi.status() == WL_CONNECTED ? "true" : "false", g_csi_on ? "true" : "false",
            run ? run->label : "?", g_beacon_ms, g_ping_ms, g_udp_ms,
            (unsigned long)g_espnow_tx, (unsigned long)g_espnow_rx, (unsigned long)g_udp_tx, (unsigned long)g_udp_fail,
-           (unsigned long)g_cb_total, (unsigned long)g_cb_drop);
+           (unsigned long)g_cb_total, (unsigned long)g_cb_drop,
+           (unsigned)uxTaskGetStackHighWaterMark(NULL),
+           (unsigned)g_prev_step, (unsigned long)g_prev_loops, (unsigned long)g_prev_ms);
   g_http.send(200, "application/json", buf);
 }
 
@@ -958,6 +969,8 @@ void setup() {
   Serial.setTxTimeoutMs(0);
 #endif
   delay(300);
+  g_prev_step = g_rtc_step; g_prev_loops = g_rtc_loops; g_prev_ms = g_rtc_ms;
+  g_rtc_loops = 0; g_rtc_step = 0xFFFFFFFFu; g_rtc_ms = 0;
   esp_read_mac(g_self, ESP_MAC_WIFI_STA);
   g_slot = ((uint16_t)g_self[4] << 8) | g_self[5];
   Serial.printf("{\"event\":\"boot\",\"app\":\"spectre-sense\",\"fw\":\"%s\",\"mac\":\"%s\"}\n", FW_VERSION, mac_str(g_self).c_str());
@@ -980,11 +993,14 @@ void setup() {
 }
 
 void loop() {
-  handle_serial();
-  http_loop();
+  g_rtc_loops++;
+  g_rtc_ms = millis();
+  g_rtc_step = 1; handle_serial();
+  g_rtc_step = 2; http_loop();
   uint32_t now = millis();
 
   if (g_ota_active) {
+    g_rtc_step = 6;
     if ((int32_t)(now - g_ota_last_ms) > 20000) {
       Update.abort();
       g_ota_err = "timeout";
@@ -996,6 +1012,7 @@ void loop() {
     return;
   }
 
+  g_rtc_step = 3;
   if (WiFi.status() != WL_CONNECTED) {
     if (g_csi_on || g_espnow_on || g_ping) stop_radio_features();
     g_reported_conn = false;
@@ -1014,10 +1031,12 @@ void loop() {
     enable_csi();
   }
 
+  g_rtc_step = 4;
   static CsiFrame f;
   int budget = 32;
   while (budget-- > 0 && pop_frame(f)) process_frame(f);
 
+  g_rtc_step = 5;
   if (g_csi_on) {
     int32_t nowi = (int32_t)now;
     if ((int32_t)(nowi - g_last_beacon) >= (int32_t)g_beacon_ms) {
@@ -1037,5 +1056,6 @@ void loop() {
 
   // No LED writes here: LEDs are held off from leds_init_off() at boot.
 
+  g_rtc_step = 0;
   delay(1);
 }

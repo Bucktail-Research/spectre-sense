@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.4 - unreleased
+
+* Fix node hangs / watchdog resets caused by aggressive HTTP `/status` probing:
+  the viewer's `/api/firmware/nodes` hit every node in parallel on every call, and
+  with two browser clients that was a burst every ~2.5 s. Slow or abandoned
+  connections stall the ESP32 WebServer's request parser inside `loop()` for
+  seconds, which stops UDP/beacons (node looks offline ~10-20 s, Wi-Fi stays
+  associated) and ends in a watchdog reset (`reset: wdt`).
+  - `firmware_nodes()` now caches results for 4 s and probes sequentially.
+  - Viewer polls firmware status every 15 s instead of 5 s and skips polling
+    while the tab is hidden.
+* Firmware 3.1.4: `http_status` buffer is `static` (off the loop stack), and
+  `/status` reports `stack` (loop task high-water mark) plus `prev_step`,
+  `prev_loops`, `prev_ms` - an RTC-memory breadcrumb of the loop phase (1 serial,
+  2 http, 3 wifi check, 4 frame processing, 5 beacon/udp, 6 OTA, 0 end) that was
+  running when the previous reset happened.
+
 ## 0.5.3 - unreleased
 
 * Firmware 3.1.3: `/status` now reports why the chip last reset (`reset`:

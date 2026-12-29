@@ -3229,6 +3229,7 @@
   }
 
   async function loadFirmware() {
+    if (typeof document !== "undefined" && document.hidden) return;  // no probing from a background tab
     try {
       const st = await apiJson("/api/firmware/status");
       fwState.status = st;
@@ -3597,7 +3598,7 @@
       initLayoutEditor();
       initFirmwareUi();
       loadFirmware();
-      setInterval(loadFirmware, 5000);
+      setInterval(loadFirmware, 15000);
       try {
         const rr = await apiJson("/api/roster");
         state.roster = rr.roster || [];

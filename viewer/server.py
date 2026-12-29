@@ -440,8 +440,15 @@ def _node_kind_override(mac: str) -> str | None:
     return None
 
 
+_FW_NODES_CACHE: dict[str, Any] = {"t": 0.0, "rows": []}
+_FW_NODES_TTL = 4.0  # seconds; several browser tabs poll this every few seconds
+
+
 def firmware_nodes(timeout: float = 1.5) -> list[dict[str, Any]]:
-    """Ask each paired mesh node's /status for its real firmware and board."""
+    """Ask each paired mesh node's /status for its real firmware and board (cached)."""
+    now = time.time()
+    if _FW_NODES_CACHE["rows"] and now - float(_FW_NODES_CACHE["t"]) < _FW_NODES_TTL:
+        return json.loads(json.dumps(_FW_NODES_CACHE["rows"]))
     fp = FLOORPLAN.get_copy()
     snap = read_latest_snapshot()
     port = int(os.environ.get("SPECTRE_NODE_HTTP_PORT", "8080"))
@@ -470,10 +477,11 @@ def firmware_nodes(timeout: float = 1.5) -> list[dict[str, Any]]:
             row["reachable"] = False
         return row
 
-    if rows:
-        with ThreadPoolExecutor(max_workers=min(8, len(rows))) as pool:
-            rows = list(pool.map(probe, rows))
-    return rows
+    for row in rows:
+        probe(row)
+    _FW_NODES_CACHE["t"] = time.time()
+    _FW_NODES_CACHE["rows"] = rows
+    return json.loads(json.dumps(rows))
 
 
 # ----------------------------------------------------- local serial / flash --
