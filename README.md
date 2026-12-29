@@ -97,7 +97,10 @@ in the `dialout` group; esptool is picked up from the arduino-cli ESP32 core or
 `POST /api/firmware/flash` `{port, variant}`.
 
 The panel serves images built once on the server with `arduino-cli` + the ESP32
-Arduino core 3.x. Targets (boards) live in `firmware/targets.json`:
+Arduino core **pinned to `esp32:esp32@3.3.13`** (`arduino-cli core install
+esp32:esp32@3.3.13`) - core 4.x removed `esp_wifi_config_espnow_rate`, which the
+firmware needs to get CSI on ESP-NOW frames. Targets (boards) live in
+`firmware/targets.json`:
 
 ```bash
 ./tools/build-firmware.sh                  # build every target in firmware/targets.json
