@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -231,25 +232,51 @@ def firmware_manifest(variant: str) -> dict[str, Any] | None:
     }
 
 
-def _lan_ips() -> list[str]:
+def _local_ipv4s() -> list[str]:
     ips: list[str] = []
+    try:
+        out = subprocess.run(["ip", "-4", "-o", "addr", "show"], capture_output=True,
+                             text=True, timeout=3).stdout
+        for m in re.finditer(r"\binet (\d+\.\d+\.\d+\.\d+)/", out):
+            ips.append(m.group(1))
+    except Exception:  # noqa: BLE001
+        pass
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.connect(("8.8.8.8", 80))  # routing lookup only; no packet is sent
-        ip = sock.getsockname()[0]
+        ips.append(sock.getsockname()[0])
         sock.close()
-        if ip and not ip.startswith("127."):
-            ips.append(ip)
     except OSError:
         pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ip = info[4][0]
-            if ip not in ips and not ip.startswith("127."):
-                ips.append(ip)
+            ips.append(info[4][0])
     except OSError:
         pass
-    return ips
+    out: list[str] = []
+    for ip in ips:
+        if ip.startswith("127.") or ip.startswith("169.254."):
+            continue
+        if ip.startswith("172.") and 16 <= int(ip.split(".")[1]) <= 31:
+            continue  # docker / bridge ranges
+        if ip not in out:
+            out.append(ip)
+    return out
+
+
+def _lan_ips() -> list[str]:
+    """Local IPv4 addresses, most useful first: the subnet the nodes are on."""
+    ips = _local_ipv4s()
+    mesh_subnets: set[str] = set()
+    try:
+        snap = read_latest_snapshot()
+        for entry in (snap.get("nodes") or {}).values():
+            parts = str((entry or {}).get("src_ip") or "").split(".")
+            if len(parts) == 4 and all(p.isdigit() for p in parts):
+                mesh_subnets.add(".".join(parts[:3]))
+    except Exception:  # noqa: BLE001
+        pass
+    return sorted(ips, key=lambda ip: 0 if ".".join(ip.split(".")[:3]) in mesh_subnets else 1)
 
 
 def _http_json(url: str, timeout: float = 3.0) -> dict[str, Any]:
@@ -279,7 +306,7 @@ def ota_push(node_id: str, timeout: float = 90.0) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - report any connection problem to the UI
         raise ValueError("node %s did not answer at %s/status: %s" % (node_id, base, exc))
     fw_before = st.get("fw")
-    variant = str(st.get("board") or "")
+    variant = _node_kind_override(mac) or str(st.get("board") or "")
     if variant not in fw_targets():
         chip = str(st.get("chip") or "")
         variant = "esp32" if chip == "esp32" else ("s3" if chip == "esp32s3" else "")
@@ -390,6 +417,62 @@ def ota_push_url(node_id: str, url: str, timeout: float = 90.0) -> dict[str, Any
                     "bytes": len(payload), "upload_response": upload_response.strip()[:200]}
     raise ValueError("node %s did not come back with a new firmware within %ds (last=%s)"
                      % (node_id, int(timeout), last))
+
+
+def _node_kind_override(mac: str) -> str | None:
+    """Optional per-mac board override (config/nodes.local.json: {"kinds": {"<mac>": "xiao"}})."""
+    mac_l = str(mac or "").strip().lower()
+    if not mac_l:
+        return None
+    for path in (BASE_DIR / "config" / "nodes.local.json",
+                 Path.home() / ".config" / "spectre-sense" / "nodes.local.json",
+                 Path(__file__).resolve().parent.parent / "config" / "nodes.local.json"):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        data = raw.get("kinds") if isinstance(raw.get("kinds"), dict) else raw
+        val = data.get(mac_l)
+        if isinstance(val, str) and val in fw_targets():
+            return val
+    return None
+
+
+def firmware_nodes(timeout: float = 1.5) -> list[dict[str, Any]]:
+    """Ask each paired mesh node's /status for its real firmware and board."""
+    fp = FLOORPLAN.get_copy()
+    snap = read_latest_snapshot()
+    port = int(os.environ.get("SPECTRE_NODE_HTTP_PORT", "8080"))
+    rows: list[dict[str, Any]] = []
+    for nid, n in (fp.get("nodes") or {}).items():
+        if not isinstance(n, dict) or str(n.get("kind") or "mesh") != "mesh":
+            continue
+        mac = str(n.get("mac") or "").strip().lower()
+        entry = (snap.get("nodes") or {}).get(mac) or {}
+        rows.append({"id": nid, "label": n.get("label") or nid, "mac": mac,
+                     "ip": entry.get("src_ip"), "online": bool(entry.get("online")),
+                     "reachable": None, "fw": None, "board": None, "chip": None})
+
+    def probe(row: dict[str, Any]) -> dict[str, Any]:
+        if not row.get("ip"):
+            row["reachable"] = False
+            return row
+        try:
+            st = _http_json("http://%s:%d/status" % (row["ip"], port), timeout=timeout)
+            row["reachable"] = True
+            row["fw"] = st.get("fw")
+            row["board"] = st.get("board")
+            row["chip"] = st.get("chip")
+        except Exception:  # noqa: BLE001
+            row["reachable"] = False
+        return row
+
+    if rows:
+        with ThreadPoolExecutor(max_workers=min(8, len(rows))) as pool:
+            rows = list(pool.map(probe, rows))
+    return rows
 
 
 class FloorplanStore:
@@ -2088,6 +2171,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 return
             self._send_bytes(binf.read_bytes(), "application/octet-stream",
                              extra_headers={"Content-Disposition": 'attachment; filename="%s"' % binf.name})
+            return
+        if path == "/api/firmware/nodes":
+            self._send_json({"nodes": firmware_nodes(), "target_fw": firmware_status().get("target_fw")})
             return
         if path == "/api/info":
             self._send_json({"hostname": socket.gethostname(), "lan_ips": _lan_ips(), "port": PORT})

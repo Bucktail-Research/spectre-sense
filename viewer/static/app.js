@@ -3235,6 +3235,7 @@
       if (!fwState.info) {
         try { fwState.info = await apiJson("/api/info"); } catch (err) { /* optional */ }
       }
+      try { fwState.nodes = (await apiJson("/api/firmware/nodes")).nodes || []; } catch (err) { /* optional */ }
       renderFirmware();
     } catch (err) { /* keep previous state */ }
   }
@@ -3275,8 +3276,11 @@
     const host = $("fwOtaList");
     if (!host) return;
     const st = fwState.status;
-    const nodes = Object.values((state.live && state.live.nodes) || {}).filter(n => (n.kind || "mesh") === "mesh");
-    const sig = JSON.stringify([nodes.map(n => [n.id, !!n.online, n.fw, n.label]), fwState.busy, st && st.target_fw]);
+    const live = Object.values((state.live && state.live.nodes) || {}).filter(n => (n.kind || "mesh") === "mesh");
+    const rows = (fwState.nodes && fwState.nodes.length)
+      ? fwState.nodes
+      : live.map(n => ({ id: n.id, label: n.label, online: !!n.online, reachable: null, fw: n.fw, board: null }));
+    const sig = JSON.stringify([rows.map(r => [r.id, !!r.online, r.reachable, r.fw, r.board, r.label]), fwState.busy, st && st.target_fw]);
     if (renderFirmwareOta._sig === sig) return;
     renderFirmwareOta._sig = sig;
     if (!st || !st.target_fw) { host.innerHTML = '<div class="muted">No firmware build on the server yet.</div>'; return; }
@@ -3284,23 +3288,30 @@
       host.innerHTML = '<div class="muted">No OTA images built yet (tools/build-firmware.sh).</div>';
       return;
     }
-    if (!nodes.length) { host.innerHTML = '<div class="muted">No paired nodes yet — pair a discovered node first.</div>'; return; }
-    host.innerHTML = nodes.map(n => {
-      const upToDate = String(n.fw || "") === st.target_fw;
-      const busy = !!fwState.busy[n.id];
-      return '<div class="disc-row"><span class="dot ' + (n.online ? "on" : "off") + '"></span>' +
-        '<div class="disc-main"><strong>' + escHtml(n.label || n.id) + '</strong>' +
-        '<span class="disc-meta">' + escHtml((n.fw || "no firmware reported") + (n.online ? "" : " \u00b7 offline")) + '</span></div>' +
+    if (!rows.length) { host.innerHTML = '<div class="muted">No paired nodes yet - pair a discovered node first.</div>'; return; }
+    host.innerHTML = rows.map(r => {
+      const busy = !!fwState.busy[r.id];
+      const unreachable = r.reachable === false;
+      const fwText = r.reachable ? (r.fw || "unknown") : (r.fw || "no firmware reported");
+      const meta = [fwText,
+                    r.board ? ("board " + r.board) : null,
+                    unreachable ? "no HTTP answer (old firmware or wrong DEST?)" : null,
+                    (r.online || r.reachable) ? null : "offline"].filter(Boolean).join(" \u00b7 ");
+      const upToDate = r.reachable === true && String(r.fw || "") === st.target_fw;
+      const canUpdate = r.reachable === true && !upToDate && !busy;
+      return '<div class="disc-row"><span class="dot ' + ((r.online || r.reachable) ? "on" : "off") + '"></span>' +
+        '<div class="disc-main"><strong>' + escHtml(r.label || r.id) + '</strong>' +
+        '<span class="disc-meta">' + escHtml(meta) + '</span></div>' +
         (upToDate ? '<span class="muted">up to date</span>'
-          : '<button class="btn btn-sm btn-primary" data-ota="' + escHtml(n.id) + '"' + ((!n.online || busy) ? ' disabled' : '') + '>' +
-            (busy ? 'Updating\u2026' : 'Update') + '</button>') +
+          : '<button class="btn btn-sm btn-primary" data-ota="' + escHtml(r.id) + '"' + (canUpdate ? '' : ' disabled') + '>' +
+            (busy ? 'Updating\u2026' : (unreachable ? 'Unreachable' : 'Update')) + '</button>') +
         '</div>';
     }).join("");
     host.querySelectorAll("[data-ota]").forEach(b => b.addEventListener("click", () => otaUpdate(b.dataset.ota)));
     const sel = $("fwCustomNode");
     if (sel) {
       const prev = sel.value;
-      sel.innerHTML = nodes.map(n => `<option value="${escHtml(n.id)}">${escHtml(n.label || n.id)}${n.online ? "" : " (offline)"}</option>`).join("") || '<option value="">no paired nodes</option>';
+      sel.innerHTML = rows.map(r => `<option value="${escHtml(r.id)}">${escHtml(r.label || r.id)}${(r.online || r.reachable) ? "" : " (offline)"}</option>`).join("") || '<option value="">no paired nodes</option>';
       if (prev) sel.value = prev;
     }
   }
@@ -3320,7 +3331,7 @@
       showToast("Update failed for " + nodeId + ": " + err.message, true);
     } finally {
       delete fwState.busy[nodeId];
-      renderFirmwareOta();
+      loadFirmware();
       pollLive();
     }
   }
@@ -3472,7 +3483,7 @@
       showToast("Custom OTA failed: " + err.message, true);
     } finally {
       delete fwState.busy[nodeId];
-      renderFirmwareOta();
+      loadFirmware();
       pollLive();
     }
   }

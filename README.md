@@ -172,6 +172,11 @@ and `rooms`; `nodes` carry `floor`, `x`, `y`, `z`, `z_offset_ft` and `mac`.
 
 ### 4. Pair discovered nodes
 
+**Prerequisite:** discovery works at the UDP layer, so a node must first be
+provisioned (step 2) - joined to the mesh AP with `DEST` pointing at this PC -
+before it can appear here. A freshly flashed board has no Wi-Fi credentials and
+is invisible until you provision it over USB.
+
 Once a node has Wi-Fi + `DEST` configured it starts sending `CSM3` packets and the
 collector writes it to `latest.json` (keyed by its MAC). The viewer's **Discover
 nodes** card lists every MAC the collector hears that is **not on the floorplan

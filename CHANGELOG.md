@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.1 - unreleased
+
+* Fix: `GET /api/info` returned the default-route interface (e.g. the house Wi-Fi
+  address) instead of the LAN the nodes are on; it now prefers the subnet seen in
+  the collector's node `src_ip`s, so the Firmware panel pre-fills the right
+  "Server (this PC)" address for new nodes.
+* Fix: the Firmware OTA list trusted the collector's `fw` label (the collector
+  hard-codes the `spectre-sense-v` prefix for every CSM3 packet), so nodes running
+  older `csi-mesh-*` firmware looked "up to date". New `GET /api/firmware/nodes`
+  asks each node's `/status` for its real firmware/board; the panel shows that and
+  offers Update / reports "no HTTP answer".
+* OTA board override for old firmware without a `board` field:
+  `config/nodes.local.json` `{"kinds": {"<mac>": "xiao"}}` is honoured by the
+  server (`ota_push`) and `tools/push-ota.py`.
+
 ## 0.5.0 - unreleased
 
 * `firmware/targets.json` is the single source of truth for firmware variants
