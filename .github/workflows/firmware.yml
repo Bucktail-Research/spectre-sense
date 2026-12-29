@@ -47,11 +47,21 @@ jobs:
           arduino-cli core install esp32:esp32@3.3.13
       - name: Build firmware + installer bundle
         run: ./tools/build-firmware.sh
+      - name: Stage installer bundle
+        # Flatten firmware/builds/vX.Y/installer/ -> installer-site/ so the Pages
+        # artifact root is index.html (a v*/ glob in upload-artifact keeps the
+        # vX.Y/installer/ prefix and the site 404s at /).
+        run: |
+          set -e
+          BUILDS_DIR=$(dirname "$(find firmware/builds -maxdepth 2 -type d -name installer | head -1)")
+          rm -rf installer-site
+          cp -r "$BUILDS_DIR/installer" installer-site
+          ls installer-site
       - name: Upload installer bundle
         uses: actions/upload-artifact@v4
         with:
           name: spectre-sense-installer
-          path: firmware/builds/v*/installer/
+          path: installer-site
       - name: Attach images + manifests to the release (tags)
         if: startsWith(github.ref, 'refs/tags/')
         env:

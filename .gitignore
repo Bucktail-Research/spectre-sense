@@ -25,3 +25,6 @@ viewer/floorplan.json
 
 # Local logs
 *.log
+
+# CI staging dir for the GitHub Pages installer artifact
+installer-site/
