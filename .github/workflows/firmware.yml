@@ -42,7 +42,9 @@ jobs:
           arduino-cli config init --overwrite
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
-          arduino-cli core install esp32:esp32
+          # Pinned: esp32 core 4.x removed esp_wifi_config_espnow_rate, which the
+          # firmware needs to get CSI on ESP-NOW frames (see firmware/src/...).
+          arduino-cli core install esp32:esp32@3.3.13
       - name: Build firmware + installer bundle
         run: ./tools/build-firmware.sh
       - name: Upload installer bundle
