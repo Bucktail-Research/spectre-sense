@@ -453,7 +453,7 @@ def firmware_nodes(timeout: float = 1.5) -> list[dict[str, Any]]:
         entry = (snap.get("nodes") or {}).get(mac) or {}
         rows.append({"id": nid, "label": n.get("label") or nid, "mac": mac,
                      "ip": entry.get("src_ip"), "online": bool(entry.get("online")),
-                     "reachable": None, "fw": None, "board": None, "chip": None})
+                     "reachable": None, "fw": None, "board": None, "chip": None, "reset": None})
 
     def probe(row: dict[str, Any]) -> dict[str, Any]:
         if not row.get("ip"):
@@ -465,6 +465,7 @@ def firmware_nodes(timeout: float = 1.5) -> list[dict[str, Any]]:
             row["fw"] = st.get("fw")
             row["board"] = st.get("board")
             row["chip"] = st.get("chip")
+            row["reset"] = st.get("reset")
         except Exception:  # noqa: BLE001
             row["reachable"] = False
         return row

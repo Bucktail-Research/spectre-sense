@@ -3286,7 +3286,7 @@
     const rows = (fwState.nodes && fwState.nodes.length)
       ? fwState.nodes
       : live.map(n => ({ id: n.id, label: n.label, online: !!n.online, reachable: null, fw: n.fw, board: null }));
-    const sig = JSON.stringify([rows.map(r => [r.id, !!r.online, r.reachable, r.fw, r.board, r.label]), fwState.busy, st && st.target_fw]);
+    const sig = JSON.stringify([rows.map(r => [r.id, !!r.online, r.reachable, r.fw, r.board, r.reset, r.label]), fwState.busy, st && st.target_fw]);
     if (renderFirmwareOta._sig === sig) return;
     renderFirmwareOta._sig = sig;
     if (!st || !st.target_fw) { host.innerHTML = '<div class="muted">No firmware build on the server yet.</div>'; return; }
@@ -3301,6 +3301,7 @@
       const fwText = r.reachable ? (r.fw || "unknown") : (r.fw || "no firmware reported");
       const meta = [fwText,
                     r.board ? ("board " + r.board) : null,
+                    r.reset ? ("last reset " + r.reset) : null,
                     unreachable ? "no HTTP answer (old firmware or wrong DEST?)" : null,
                     (r.online || r.reachable) ? null : "offline"].filter(Boolean).join(" \u00b7 ");
       const upToDate = r.reachable === true && String(r.fw || "") === st.target_fw;

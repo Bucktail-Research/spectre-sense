@@ -4,4 +4,4 @@
 #pragma once
 #define SPECTRE_FW_MAJOR 3
 #define SPECTRE_FW_MINOR 1
-#define SPECTRE_FW_PATCH 2
+#define SPECTRE_FW_PATCH 3

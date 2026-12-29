@@ -15,6 +15,7 @@
 #include <WebServer.h>
 #include <Update.h>
 #include <esp_ota_ops.h>
+#include <esp_system.h>
 #include <esp_wifi.h>
 #include <esp_now.h>
 #include <esp_mac.h>
@@ -761,6 +762,23 @@ static const char *chip_name() {
 #endif
 }
 
+// Why the chip last reset: poweron / sw (ESP.restart, OTA) / task_wdt / panic / brownout ...
+static const char *reset_reason_str() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "poweron";
+    case ESP_RST_EXT: return "ext";
+    case ESP_RST_SW: return "sw";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "int_wdt";
+    case ESP_RST_TASK_WDT: return "task_wdt";
+    case ESP_RST_WDT: return "wdt";
+    case ESP_RST_DEEPSLEEP: return "deepsleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SDIO: return "sdio";
+    default: return "unknown";
+  }
+}
+
 // Build variant, used by tools/push-ota.py to pick the matching binary.
 static const char *board_name() {
 #if defined(ARDUINO_XIAO_ESP32S3)
@@ -776,10 +794,10 @@ static const char *board_name() {
 
 static void http_status() {
   const esp_partition_t *run = esp_ota_get_running_partition();
-  char buf[760];
+  char buf[820];
   snprintf(buf, sizeof(buf),
-           "{\"node\":\"%s\",\"fw\":\"%s\",\"chip\":\"%s\",\"board\":\"%s\",\"mac\":\"%s\",\"ip\":\"%s\",\"ch\":%d,\"heap\":%lu,\"peers\":%d,\"mesh_peers\":%d,\"uptime_ms\":%lu,\"wifi\":%s,\"csi\":%s,\"partition\":\"%s\",\"beacon_ms\":%u,\"ping_ms\":%u,\"udp_ms\":%u,\"espnow_tx\":%lu,\"espnow_rx\":%lu,\"udp_tx\":%lu,\"udp_fail\":%lu,\"cb_total\":%lu,\"drop\":%lu}",
-           g_name.c_str(), FW_VERSION, chip_name(), board_name(), mac_str(g_self).c_str(), WiFi.localIP().toString().c_str(), WiFi.channel(),
+           "{\"node\":\"%s\",\"fw\":\"%s\",\"chip\":\"%s\",\"board\":\"%s\",\"reset\":\"%s\",\"mac\":\"%s\",\"ip\":\"%s\",\"ch\":%d,\"heap\":%lu,\"peers\":%d,\"mesh_peers\":%d,\"uptime_ms\":%lu,\"wifi\":%s,\"csi\":%s,\"partition\":\"%s\",\"beacon_ms\":%u,\"ping_ms\":%u,\"udp_ms\":%u,\"espnow_tx\":%lu,\"espnow_rx\":%lu,\"udp_tx\":%lu,\"udp_fail\":%lu,\"cb_total\":%lu,\"drop\":%lu}",
+           g_name.c_str(), FW_VERSION, chip_name(), board_name(), reset_reason_str(), mac_str(g_self).c_str(), WiFi.localIP().toString().c_str(), WiFi.channel(),
            (unsigned long)ESP.getFreeHeap(), count_used_peers(), g_nmesh, (unsigned long)millis(),
            WiFi.status() == WL_CONNECTED ? "true" : "false", g_csi_on ? "true" : "false",
            run ? run->label : "?", g_beacon_ms, g_ping_ms, g_udp_ms,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.3 - unreleased
+
+* Firmware 3.1.3: `/status` now reports why the chip last reset (`reset`:
+  poweron / sw / panic / int_wdt / task_wdt / wdt / brownout / deepsleep / ext);
+  useful to tell an OTA/reboot from a power dip or a crash when a node drops
+  offline. Rebuilt all targets + installer bundle.
+* `GET /api/firmware/nodes` returns the reset reason; the Firmware OTA list shows
+  `last reset ...` next to the firmware string.
+
 ## 0.5.2 - unreleased
 
 * Server-side USB serial and flashing (works in any browser, incl. snap Chromium
