@@ -2,6 +2,26 @@
 
 ## 0.5.5 - unreleased
 
+* Layout-aware training: every recorded frame is stamped with the floorplan revision
+  (`floorplan_schema.floorplan_rev`: dimensions, walls/doors, node positions / kind /
+  link flags). `dataset_epoch.filter_sessions(..., current_rev=...)` now drops
+  sessions and Empty House baselines recorded under another layout, plus legacy
+  sessions with no stamp (`require_layout_match` / `allow_unknown_layout` in
+  `config/dataset_epoch.json`). Moving/resizing nodes, editing walls or adding a
+  node changes the rev, so retraining after a layout change automatically ignores
+  pre-change sessions and training asks for a fresh Empty House instead of mixing
+  old geometry with the new one.
+* Trainers (legacy v3, geometry v4, unified) store `floorplan_rev` in the model
+  bundle/meta and log `layout_rev` + dropped session counts. The viewer refuses to
+  load a model trained for another layout (`model trained for a different floorplan
+  layout (rev … -> …) — retrain required`), and `PUT /api/floorplan`,
+  `POST /api/floorplan/nodes|pair|unpair` report `models_stale` on any layout change
+  (previously only a changed node set).
+* `/api/model/status` reports `floorplan_rev`, `model_floorplan_rev`, `layout_stale`
+  and per-layout session counts (`layout_sessions`, `stale_layout_sessions`,
+  `unknown_layout_sessions`); the AI panel shows the model load error, a *This
+  layout* session counter and a tip naming the sessions ignored by training.
+
 * Viewer tabs: **📡 Live & Record** (floorplans + training card), **🗂 Sessions & AI**
   (recorded sessions, ML exports, AI model panel) and **🔧 Firmware & Nodes** (USB
   flashing, provisioning, OTA, mesh nodes, node discovery, RF links). The map-only

@@ -2317,6 +2317,7 @@
     if (!m.ml_available) st.textContent = "ML libraries unavailable";
     else if (tr.running) st.textContent = "Training\u2026 " + (tr.progress || 0) + "%";
     else if (m.model_ready) st.textContent = "Model ready \u00b7 trained " + (meta.trained_at ? new Date(meta.trained_at).toLocaleString() : "");
+    else if (m.load_error) st.textContent = String(m.load_error).replace(/^Could not load model: /, "");
     else st.textContent = "No model trained yet";
 
     $("btnTrainModel").disabled = !!tr.running || !m.ml_available;
@@ -2334,6 +2335,7 @@
     const d = m.data || {};
     const cells = [
       ["Sessions", d.sessions != null ? d.sessions : 0],
+      ["This layout", d.layout_sessions != null ? (d.layout_sessions + " / " + (d.sessions || 0)) : "\u2014"],
       ["Empty / occupied", (d.empty_sessions || 0) + " / " + (d.occupied_sessions || 0)],
       ["Presence acc.", fmtPct(met.presence_accuracy)],
       ["Floor acc.", fmtPct(met.floor_accuracy)],
@@ -3119,7 +3121,7 @@
       renderLayoutPanel();
       drawLayout();
       renderAll();
-      if (data.models_stale) showToast("Layout saved. The node set changed - retrain the models.", true);
+      if (data.models_stale) showToast("Layout saved. The floorplan layout changed - retrain both models (sessions from before the change are ignored).", true);
       else showToast("Layout saved (" + data.floor_count + " floors, " + data.node_count + " nodes).");
     } catch (err) {
       showToast("Save failed: " + err.message, true);
@@ -3251,7 +3253,7 @@
       const node = (state.floorplan && state.floorplan.nodes || {})[res.node_id] || {};
       showToast((res.already ? "Already paired as " : "Paired as ") + res.node_id +
         (node.floor ? " on " + floorName(node.floor) : "") + " \u2014 open Layout to position it.");
-      if (res.models_stale) showToast("Node set changed - retrain both models when you are done.", true);
+      if (res.models_stale) showToast("Layout changed - retrain both models when you are done (older sessions are ignored).", true);
       await loadDiscovery();
       renderAll();
     } catch (err) {

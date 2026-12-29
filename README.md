@@ -187,9 +187,12 @@ In **Layout** mode you can:
 * **Grid & snap** — choose the grid spacing and snap while dragging.
 
 **Save layout** validates and writes `floorplan.json` (a timestamped backup goes
-to `<SPECTRE_BASE_DIR>/backups/`). If the node set changed, models are flagged
-stale — retrain. Each floor has `walls`, `doors`, `stairs`, `fixtures`, `labels`
-and `rooms`; `nodes` carry `floor`, `x`, `y`, `z`, `z_offset_ft` and `mac`.
+to `<SPECTRE_BASE_DIR>/backups/`). Any change that affects geometry — node
+positions, walls/floors or the node set — bumps the layout revision
+(`floorplan_rev`), flags the models stale and makes training ignore sessions
+recorded under the old layout (see *Record and train* below). Each floor has
+`walls`, `doors`, `stairs`, `fixtures`, `labels` and `rooms`; `nodes` carry
+`floor`, `x`, `y`, `z`, `z_offset_ft` and `mac`.
 
 ### 4. Pair discovered nodes
 
@@ -215,8 +218,9 @@ yet** (name, MAC, firmware, IP, links, online/offline):
   the node and press *Delete selected* (or `POST /api/floorplan/unpair`).
 * pairing is idempotent by MAC: pressing Pair again for an already-paired MAC
   returns the existing node instead of creating a duplicate.
-* after pairing a new node the node set changes, so the models are flagged stale
-  (`models_stale`) — retrain when you are done placing nodes.
+* after pairing a new node the layout changes (new link pairs), so the models are
+  flagged stale (`models_stale`) — retrain when you are done placing nodes; sessions
+  recorded before the layout change are ignored automatically by the trainers.
 
 API: `GET /api/discovery`, `POST /api/floorplan/pair` (`{mac, name?, floor?, x?, y?}`),
 `POST /api/floorplan/unpair` (`{id}`).
@@ -251,6 +255,20 @@ subjects - no scrolling between the map and the controls):
 Roster entries can also come from `config/roster.json` (see
 `config/examples/roster.example.json`); dogs take a `"size"`: `small`,
 `medium` or `large`.
+
+**Layout changes invalidate older sessions.** Every recorded frame is stamped with
+the floorplan layout revision (`floorplan_schema.floorplan_rev`: dimensions,
+walls/doors, node positions/kind/link flags). Training keeps only sessions — and
+Empty House baselines — recorded under the current revision, so after moving or
+resizing nodes, editing walls/floors or adding/removing a node you must record a
+fresh Empty House and new sessions, then retrain: pre-change sessions are ignored
+automatically (and training refuses to start without a current-layout Empty
+House). A saved model also carries its `floorplan_rev`; the viewer refuses to
+load it after a layout change — `model trained for a different floorplan layout …
+retrain required` — and the AI panel shows a *This layout* session count.
+Legacy sessions with no layout stamp are ignored too; set `allow_unknown_layout:
+true` in `config/dataset_epoch.json` to keep them (`require_layout_match: false`
+disables the layout filter entirely).
 
 Models and sessions stay in `~/.local/share/spectre-sense/{models,training}` —
 never commit them.

@@ -888,6 +888,12 @@ class FloorplanStore:
             all_tx = sorted(nid for nid, n in nodes.items() if n.get("link", True))
             return [(rx, tx) for rx in rx_nodes for tx in all_tx if rx != tx]
 
+    def rev(self) -> str:
+        """Layout revision: changes when nodes move/resize, walls/floors change or
+        the link set changes (see floorplan_schema.floorplan_rev)."""
+        with self.lock:
+            return fps.floorplan_rev(self.data)
+
     def extract_live_view(self, snapshot: dict[str, Any], calibration: dict[str, Any] | None = None) -> dict[str, Any]:
         with self.lock:
             fp_nodes = self.data.get("nodes", {})
@@ -1252,6 +1258,7 @@ class TrainingRecorder:
     def _build_frame_record(self, sid: str, frame_idx: int, target: dict[str, Any], snap: dict[str, Any]) -> dict[str, Any]:
         with self.fp_store.lock:
             fp_nodes = self.fp_store.data.get("nodes", {})
+            fp_rev = fps.floorplan_rev(self.fp_store.data)
             mac_to_id = dict(self.fp_store.mac_to_id)
         raw_nodes = snap.get("nodes", {}) or {}
         nodes_snap: dict[str, Any] = {}
@@ -1306,6 +1313,7 @@ class TrainingRecorder:
                 }
         return {"session_id": sid, "frame_idx": frame_idx, "captured_at": utc_now_iso(),
                 "updated_epoch": float(snap.get("updated_epoch") or 0.0), "protocol": 3,
+                "floorplan_rev": fp_rev,
                 "label": target, "nodes": nodes_snap, "links": links_snap}
 
     # ---- incremental session index (no full-file reparse in live path) ----
@@ -1328,9 +1336,12 @@ class TrainingRecorder:
                  "floor": lbl.get("floor"), "x_ft": lbl.get("x_ft"), "y_ft": lbl.get("y_ft"),
                  "z_ft": lbl.get("z_ft"),
                  "entities": lbl.get("entities") if isinstance(lbl.get("entities"), list) else None,
+                 "floorplan_rev": rec.get("floorplan_rev"),
                  "frame_count": 0, "first_epoch": rec.get("updated_epoch", 0.0),
                  "last_epoch": rec.get("updated_epoch", 0.0), "protocol": rec.get("protocol", 3)}
             self._index[sid] = s
+        if not s.get("floorplan_rev") and rec.get("floorplan_rev"):
+            s["floorplan_rev"] = rec.get("floorplan_rev")
         s["frame_count"] += 1
         s["ended_at"] = rec.get("captured_at")
         s["last_epoch"] = rec.get("updated_epoch", s["last_epoch"])
@@ -1713,6 +1724,10 @@ class ModelManager:
                 raise ValueError("unexpected model file format")
             if int(b.get("feature_version", 0)) != cf.FEATURE_VERSION:
                 raise ValueError("model feature version " + str(b.get("feature_version")) + " != " + str(cf.FEATURE_VERSION) + " \u2014 retrain required")
+            rev_now = FLOORPLAN.rev()
+            got_rev = b.get("floorplan_rev")
+            if got_rev and str(got_rev) != rev_now:
+                raise ValueError("model trained for a different floorplan layout (rev " + str(got_rev) + " -> " + rev_now + ") \u2014 retrain required")
             cur = [[str(x), str(y)] for x, y in FLOORPLAN.canonical_link_pairs()]
             got = [[str(x), str(y)] for x, y in (b.get("links") or [])]
             if got != cur:
@@ -1753,11 +1768,21 @@ class ModelManager:
 
     def data_summary(self) -> dict[str, Any]:
         sessions = RECORDER.list_sessions()
+        rev_now = FLOORPLAN.rev()
         summ: dict[str, Any] = {"sessions": len(sessions), "empty_sessions": 0, "occupied_sessions": 0,
                                 "floors": {}, "activities": {}, "identities_solo": {},
                                 "multi_entity_sessions": 0,
-                                "species": {"human": 0, "dog": 0, "cat": 0}, "walking_paths": 0}
+                                "species": {"human": 0, "dog": 0, "cat": 0}, "walking_paths": 0,
+                                "layout_rev": rev_now, "layout_sessions": 0,
+                                "stale_layout_sessions": 0, "unknown_layout_sessions": 0}
         for s_ in sessions:
+            s_rev = s_.get("floorplan_rev")
+            if not s_rev:
+                summ["unknown_layout_sessions"] += 1
+            elif str(s_rev) != rev_now:
+                summ["stale_layout_sessions"] += 1
+            else:
+                summ["layout_sessions"] += 1
             if int(s_.get("present", 1) or 0) == 0:
                 summ["empty_sessions"] += 1
                 continue
@@ -1794,6 +1819,11 @@ class ModelManager:
             tips.append("Record solo sessions for at least 2 subjects to enable who-is-it + Unknown detection.")
         if len(summ["activities"]) < 2:
             tips.append("Record standing, sitting, laying down and walking at the same spots to enable posture detection.")
+        stale = int(summ.get("stale_layout_sessions") or 0) + int(summ.get("unknown_layout_sessions") or 0)
+        if stale:
+            tips.append(str(stale) + " session(s) were recorded under a different floorplan layout and are ignored by "
+                        "training (layout rev " + str(summ.get("layout_rev")) + "). Record a fresh Empty House and new "
+                        "sessions under the current layout, then retrain.")
         return tips
 
     def status(self) -> dict[str, Any]:
@@ -1807,12 +1837,17 @@ class ModelManager:
                         "ok": self.train_ok, "error": self.train_error, "log": self.train_log[-40:]}
         summ = self.data_summary()
         meta = self.meta()
+        rev_now = FLOORPLAN.rev()
+        model_rev = (meta or {}).get("floorplan_rev")
         return {
             "ml_available": ML_AVAILABLE,
             "model_ready": bundle is not None,
             "model_path": str(MODEL_PATH),
             "loaded_at": self.loaded_at,
             "load_error": self.load_error,
+            "floorplan_rev": rev_now,
+            "model_floorplan_rev": model_rev,
+            "layout_stale": bool(model_rev and str(model_rev) != rev_now),
             "active_heads": active_heads,
             "meta": meta,
             "unknown_threshold": unknown_thr,
@@ -2012,6 +2047,10 @@ class GeometryManager:
         try:
             raw = joblib.load(GEO_MODEL_PATH)
             model = gm.LearnedTomographyModel.from_bundle(raw)
+            rev_now = FLOORPLAN.rev()
+            got_rev = raw.get("floorplan_rev") or (raw.get("meta") or {}).get("floorplan_rev")
+            if got_rev and str(got_rev) != rev_now:
+                raise ValueError("geometry model trained for a different floorplan layout (rev " + str(got_rev) + " -> " + rev_now + ")")
             cur = [[str(x), str(y)] for x, y in FLOORPLAN.canonical_link_pairs()]
             got = [[str(x), str(y)] for x, y in model.pairs]
             if got != cur:
@@ -2438,7 +2477,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/floorplan/pair":
                 body = self._read_json_body()
-                pairs_before = FLOORPLAN.canonical_link_pairs()
+                rev_before = FLOORPLAN.rev()
                 try:
                     res = FLOORPLAN.pair_node(
                         str(body.get("mac") or ""),
@@ -2455,7 +2494,6 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
                     return
-                pairs_after = FLOORPLAN.canonical_link_pairs()
                 self._send_json({
                     "ok": True,
                     "node_id": res["node_id"],
@@ -2463,7 +2501,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
                     "floorplan": res["floorplan"],
                     "rev": res["rev"],
                     "warnings": res["warnings"],
-                    "models_stale": pairs_before != pairs_after,
+                    "models_stale": rev_before != str(res["rev"]),
                 })
                 return
             if path == "/api/floorplan/unpair":
@@ -2472,13 +2510,15 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 if not node_id:
                     self._send_json({"error": "id is required"}, status=HTTPStatus.BAD_REQUEST)
                     return
+                rev_before = FLOORPLAN.rev()
                 try:
                     res = FLOORPLAN.unpair_node(node_id, backup_dir=BASE_DIR / "backups")
                 except KeyError:
                     self._send_json({"error": "unknown node id " + node_id}, status=HTTPStatus.NOT_FOUND)
                     return
                 self._send_json({"ok": True, "node_id": node_id,
-                                 "floorplan": res["floorplan"], "rev": res["rev"]})
+                                 "floorplan": res["floorplan"], "rev": res["rev"],
+                                 "models_stale": rev_before != str(res["rev"])})
                 return
             if path == "/api/floorplan/validate":
                 body = self._read_json_body()
@@ -2492,8 +2532,11 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 if not isinstance(updates, dict):
                     self._send_json({"error": "Expected object of node updates"}, status=HTTPStatus.BAD_REQUEST)
                     return
+                rev_before = FLOORPLAN.rev()
                 updated = FLOORPLAN.update_nodes(updates)
-                self._send_json({"ok": True, "floorplan": updated})
+                rev_after = FLOORPLAN.rev()
+                self._send_json({"ok": True, "floorplan": updated, "rev": rev_after,
+                                 "models_stale": rev_before != rev_after})
                 return
             if path == "/api/record/start":
                 body = self._read_json_body()
@@ -2569,15 +2612,15 @@ class ViewerHandler(BaseHTTPRequestHandler):
                         status=HTTPStatus.BAD_REQUEST)
                     return
                 fp = fps.normalize_floorplan(fp)
-                pairs_before = FLOORPLAN.canonical_link_pairs()
+                rev_before = FLOORPLAN.rev()
                 updated = FLOORPLAN.set_data(fp, backup_dir=BASE_DIR / "backups")
-                pairs_after = FLOORPLAN.canonical_link_pairs()
+                rev_after = FLOORPLAN.rev()
                 self._send_json({
                     "ok": True,
                     "floorplan": updated,
-                    "rev": fps.floorplan_rev(updated),
+                    "rev": rev_after,
                     "warnings": warnings,
-                    "models_stale": pairs_before != pairs_after,
+                    "models_stale": rev_before != rev_after,
                     "node_count": len(updated.get("nodes") or {}),
                     "floor_count": len(updated.get("floors") or []),
                 })

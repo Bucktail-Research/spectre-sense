@@ -6,6 +6,12 @@
 The epoch keeps only sessions recorded at/after the geometry/Fresnel/ray
 cutoff and requires a fresh Empty House session inside that epoch. Old
 archived empty baselines are never used by default.
+
+Sessions are also matched against the current floorplan layout revision
+(``floorplan_schema.floorplan_rev``, stamped on every recorded frame): moving
+nodes, walls or floors changes the rev, so sessions recorded before the layout
+change are ignored instead of being mixed with the new geometry. Legacy sessions
+without a rev stamp are ignored unless ``allow_unknown_layout`` is set.
 """
 
 from __future__ import annotations
@@ -46,6 +52,10 @@ def load_epoch_config(path: str | Path | None = None) -> dict[str, Any]:
         "require_fresh_empty": True,
         "allow_precutoff_empty_calibration": False,
         "precutoff_empty_calibration_min_links": None,
+        # Only train on sessions recorded under the current floorplan layout
+        # (nodes/walls/floors). Sessions without a layout stamp are legacy.
+        "require_layout_match": True,
+        "allow_unknown_layout": False,
         "config_path": str(p),
     }
     if p.exists():
@@ -97,6 +107,23 @@ def session_start_epoch(session: dict[str, Any]) -> float | None:
     return min(ts) if ts else None
 
 
+def session_floorplan_rev(session: dict[str, Any]) -> str | None:
+    """Floorplan layout revision a session was recorded under (from its frames).
+
+    Frames recorded before layout stamping existed carry no ``floorplan_rev`` and
+    return None (treated as a legacy/unknown layout)."""
+    counts: dict[str, int] = {}
+    for rec in (session.get("frames") or []):
+        if not isinstance(rec, dict):
+            continue
+        rev = rec.get("floorplan_rev")
+        if rev:
+            counts[str(rev)] = counts.get(str(rev), 0) + 1
+    if not counts:
+        return None
+    return max(counts.items(), key=lambda kv: kv[1])[0]
+
+
 def session_empty_label(session: dict[str, Any]) -> bool:
     labels: list[dict[str, Any]] = []
     if isinstance(session.get("label"), dict):
@@ -138,19 +165,44 @@ def session_is_empty(session: dict[str, Any]) -> bool:
 
 
 def filter_sessions(sessions: list[dict[str, Any]],
-                    config: dict[str, Any] | None = None) -> dict[str, Any]:
+                    config: dict[str, Any] | None = None,
+                    current_rev: str | None = None) -> dict[str, Any]:
+    """Keep sessions recorded in this epoch AND under the current floorplan layout.
+
+    ``current_rev`` is ``floorplan_schema.floorplan_rev(fp)`` for the layout the
+    model is being trained for. When given (and ``require_layout_match`` is on),
+    sessions recorded under a different layout - or legacy sessions with no layout
+    stamp at all, unless ``allow_unknown_layout`` is set - are dropped, so moving
+    nodes/walls never silently mixes old geometry with the new one.
+    """
     cfg = config or load_epoch_config()
     cutoff = float(cfg.get("cutoff_epoch", 0.0) or 0.0)
+    check_layout = bool(current_rev) and bool(cfg.get("require_layout_match", True))
+    allow_unknown = bool(cfg.get("allow_unknown_layout", False))
     kept: list[dict[str, Any]] = []
     dropped: list[dict[str, Any]] = []
     unknown: list[str] = []
+    dropped_layout: list[dict[str, Any]] = []
+    dropped_unknown_layout: list[dict[str, Any]] = []
+    layout_ok: dict[int, bool] = {}
     for s in sessions:
+        ok = True
+        if check_layout:
+            rev = session_floorplan_rev(s)
+            if rev is None:
+                ok = allow_unknown
+                if not ok:
+                    dropped_unknown_layout.append(s)
+            elif rev != str(current_rev):
+                ok = False
+                dropped_layout.append(s)
+        layout_ok[id(s)] = ok
         start = session_start_epoch(s)
         if start is None:
             unknown.append(str(s.get("session_id")))
             dropped.append(s)
             continue
-        (kept if start >= cutoff else dropped).append(s)
+        (kept if (start >= cutoff and ok) else dropped).append(s)
     empties: list[dict[str, Any]] = []
     invalid_empties: list[dict[str, Any]] = []
     valid_kept: list[dict[str, Any]] = []
@@ -164,7 +216,9 @@ def filter_sessions(sessions: list[dict[str, Any]],
         else:
             invalid_empties.append(s)
     kept = valid_kept
-    precutoff_empties = [s for s in dropped if session_is_empty(s)]
+    # Pre-cutoff calibration fallbacks must still belong to the current layout.
+    precutoff_empties = [s for s in dropped if session_is_empty(s) and layout_ok.get(id(s), True)]
+    layout_dropped_empties = [s for s in (dropped_layout + dropped_unknown_layout) if session_empty_label(s)]
     return {
         "config": cfg,
         "sessions": kept,
@@ -179,6 +233,12 @@ def filter_sessions(sessions: list[dict[str, Any]],
         "precutoff_empty_ids": [str(s.get("session_id")) for s in precutoff_empties],
         "unknown_time_ids": unknown,
         "cutoff_epoch": cutoff,
+        "layout_rev": str(current_rev) if check_layout else None,
+        "layout_filter": check_layout,
+        "allow_unknown_layout": allow_unknown,
+        "dropped_layout_ids": [str(s.get("session_id")) for s in dropped_layout],
+        "dropped_unknown_layout_ids": [str(s.get("session_id")) for s in dropped_unknown_layout],
+        "layout_dropped_empty_ids": [str(s.get("session_id")) for s in layout_dropped_empties],
     }
 
 
@@ -213,6 +273,14 @@ def require_fresh_empty(info: dict[str, Any], config: dict[str, Any] | None = No
         return empties
     if not bool(cfg.get("require_fresh_empty", True)):
         return []
+    stale = list(info.get("layout_dropped_empty_ids") or [])
+    if stale:
+        shown = ", ".join(stale[:3]) + (", ..." if len(stale) > 3 else "")
+        raise RuntimeError(
+            "No Empty House session recorded under the current floorplan layout (rev " +
+            str(info.get("layout_rev")) + "). " + str(len(stale)) +
+            " Empty House baseline(s) from before the layout change were ignored (" + shown +
+            "). Record a new Empty House session under the current layout before training.")
     when = cfg.get("fresnel_ray_unified_at") or cfg.get("cutoff_epoch")
     raise RuntimeError(
         "No fresh Empty House session at/after the Fresnel/ray epoch cutoff (" +

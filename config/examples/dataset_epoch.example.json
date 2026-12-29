@@ -7,5 +7,7 @@
   "require_fresh_empty": true,
   "allow_precutoff_empty_calibration": true,
   "precutoff_empty_calibration_min_links": 49,
-  "notes": "Keep training data recorded at/after the Fresnel/ray geometry implementation. Exclude the old Empty House baseline and earlier occupied sessions. Prefer a fresh post-cutoff Empty House; only if none has CSI links, allow a full-link pre-cutoff Empty House for calibration only (never for training frames)."
+  "require_layout_match": true,
+  "allow_unknown_layout": false,
+  "notes": "Keep training data recorded at/after the Fresnel/ray geometry implementation. Exclude the old Empty House baseline and earlier occupied sessions. Prefer a fresh post-cutoff Empty House; only if none has CSI links, allow a full-link pre-cutoff Empty House for calibration only (never for training frames). Each recorded frame is stamped with the floorplan layout revision (floorplan_schema.floorplan_rev); when require_layout_match is true, sessions and Empty House baselines recorded under a different layout (or legacy sessions without a stamp, unless allow_unknown_layout is true) are ignored by the trainers and the models are refused until retrained."
 }

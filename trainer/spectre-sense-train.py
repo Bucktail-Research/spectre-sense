@@ -62,6 +62,7 @@ except ImportError as exc:  # pragma: no cover
 
 import csi_features as cf  # noqa: E402
 import dataset_epoch as epoch_util  # noqa: E402
+import floorplan_schema as fps  # noqa: E402
 
 warnings.filterwarnings("ignore")
 T0 = time.time()
@@ -340,12 +341,13 @@ def main() -> int:
     house_w = float(dim.get("width_ft", 40.0))
     house_d = float(dim.get("depth_ft", 26.0))
     pairs = cf.canonical_link_pairs(fp)
+    layout_rev = fps.floorplan_rev(fp)
     names = cf.feature_names(pairs)
 
     progress(2, "Loading sessions")
     sessions, skipped_legacy = load_sessions(sessions_path)
     log("Loaded " + str(len(sessions)) + " v3 sessions" + (" (skipped " + str(skipped_legacy) + " legacy)" if skipped_legacy else "") + " from " + str(sessions_path))
-    ep = epoch_util.filter_sessions(sessions)
+    ep = epoch_util.filter_sessions(sessions, current_rev=layout_rev)
     epoch_cfg = ep["config"]
     sessions = ep["sessions"]
     min_cal_links = int(epoch_cfg.get("precutoff_empty_calibration_min_links") or len(pairs))
@@ -356,7 +358,14 @@ def main() -> int:
         " kept=" + str(ep["kept_count"]) + " dropped=" + str(ep["dropped_count"]) +
         " fresh_empty=" + str(len(ep["empty_sessions"])) +
         " invalid_empty=" + str(len(ep.get("invalid_empty_ids") or [])) +
-        " precutoff_empty=" + str(len(ep.get("precutoff_empty_ids") or [])))
+        " precutoff_empty=" + str(len(ep.get("precutoff_empty_ids") or [])) +
+        " layout_rev=" + str(ep.get("layout_rev")) +
+        " dropped_layout=" + str(len(ep.get("dropped_layout_ids") or [])) +
+        " dropped_unknown_layout=" + str(len(ep.get("dropped_unknown_layout_ids") or [])))
+    if ep.get("dropped_layout_ids") or ep.get("dropped_unknown_layout_ids"):
+        log("Ignoring " + str(len(ep.get("dropped_layout_ids") or [])) + " session(s) from an older floorplan layout and " +
+            str(len(ep.get("dropped_unknown_layout_ids") or [])) + " legacy session(s) without a layout stamp " +
+            "(current layout rev " + str(ep.get("layout_rev")) + ")")
     if ep.get("invalid_empty_ids"):
         log("Ignoring Empty House session(s) with no CSI links (nodes offline?): " +
             ", ".join(ep["invalid_empty_ids"]))
@@ -919,6 +928,7 @@ def main() -> int:
         "feature_version": cf.FEATURE_VERSION,
         "trained_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "links": [list(p) for p in pairs],
+        "floorplan_rev": layout_rev,
         "feature_names": names,
         "window": cf.WINDOW,
         "window_s": cf.WINDOW_S,
@@ -945,6 +955,9 @@ def main() -> int:
             "calibration_empty_session_ids": [s["session_id"] for s in cal_empty_sessions],
             "fallback_empty_session_ids": [s["session_id"] for s in fallback_empty_sessions],
             "invalid_empty_session_ids": ep.get("invalid_empty_ids") or [],
+            "layout_rev": ep.get("layout_rev"),
+            "dropped_layout_ids": ep.get("dropped_layout_ids") or [],
+            "dropped_unknown_layout_ids": ep.get("dropped_unknown_layout_ids") or [],
         },
     }
     tmp = out_dir / "latest.joblib.tmp"
@@ -954,6 +967,7 @@ def main() -> int:
     meta = {
         "trained_at": bundle["trained_at"],
         "feature_version": cf.FEATURE_VERSION,
+        "floorplan_rev": layout_rev,
         "sessions_path": str(sessions_path),
         "sessions": len(sessions),
         "legacy_sessions_skipped": skipped_legacy,
@@ -985,6 +999,9 @@ def main() -> int:
             "calibration_empty_session_ids": [s["session_id"] for s in cal_empty_sessions],
             "fallback_empty_session_ids": [s["session_id"] for s in fallback_empty_sessions],
             "invalid_empty_session_ids": ep.get("invalid_empty_ids") or [],
+            "layout_rev": ep.get("layout_rev"),
+            "dropped_layout_ids": ep.get("dropped_layout_ids") or [],
+            "dropped_unknown_layout_ids": ep.get("dropped_unknown_layout_ids") or [],
         },
     }
     tmpm = out_dir / "latest_meta.json.tmp"

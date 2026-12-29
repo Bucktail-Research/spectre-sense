@@ -43,6 +43,7 @@ FLOORPLAN = sp.floorplan_path()
 
 import csi_features as cf  # noqa: E402
 import dataset_epoch as de  # noqa: E402
+import floorplan_schema as fps  # noqa: E402
 import unified_dataset as ud  # noqa: E402
 from geometry import FloorplanGeometry  # noqa: E402
 import torch_unified as tu
@@ -186,9 +187,10 @@ def main() -> int:
     house_d = float(dim.get("depth_ft", 26.0))
     floor_ids = [int(x) for x in str(args.floors).split(",") if x.strip()]
     pairs = cf.canonical_link_pairs(fp)
+    layout_rev = fps.floorplan_rev(fp)
 
     raw_sessions = ud.load_raw_sessions(args.sessions)
-    ep = de.filter_sessions(raw_sessions)
+    ep = de.filter_sessions(raw_sessions, current_rev=layout_rev)
     epoch_cfg = ep["config"]
     sessions = ep["sessions"]
     min_cal_links = int(epoch_cfg.get("precutoff_empty_calibration_min_links") or len(pairs))
@@ -198,7 +200,14 @@ def main() -> int:
         " fresh_empty=" + str(len(ep["empty_sessions"])) +
         " invalid_empty=" + str(len(ep.get("invalid_empty_ids") or [])) +
         " precutoff_empty=" + str(len(ep.get("precutoff_empty_ids") or [])) +
+        " layout_rev=" + str(ep.get("layout_rev")) +
+        " dropped_layout=" + str(len(ep.get("dropped_layout_ids") or [])) +
+        " dropped_unknown_layout=" + str(len(ep.get("dropped_unknown_layout_ids") or [])) +
         " calibration_source=" + cal_empty_source)
+    if ep.get("dropped_layout_ids") or ep.get("dropped_unknown_layout_ids"):
+        log("Ignoring " + str(len(ep.get("dropped_layout_ids") or [])) + " session(s) from an older floorplan layout and " +
+            str(len(ep.get("dropped_unknown_layout_ids") or [])) + " legacy session(s) without a layout stamp " +
+            "(current layout rev " + str(ep.get("layout_rev")) + ")")
     if ep.get("invalid_empty_ids"):
         log("Ignoring Empty House session(s) with no CSI links: " + ", ".join(ep["invalid_empty_ids"]))
     if not cal_empty_sessions:
@@ -327,6 +336,7 @@ def _train_loop(args: Any, arrays: list[dict[str, Any]], geometry: np.ndarray,
         "trained_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "sessions": len(arrays),
         "frames": int(sum(len(a["X"]) for a in arrays)),
+        "floorplan_rev": layout_rev,
         "floor_ids": floor_ids,
         "cols": int(args.cols), "rows": int(args.rows),
         "seq": int(args.seq), "stride": int(args.stride),
@@ -342,6 +352,9 @@ def _train_loop(args: Any, arrays: list[dict[str, Any]], geometry: np.ndarray,
             "kept_sessions": ep["kept_count"],
             "dropped_sessions": ep["dropped_count"],
             "fresh_empty_session_ids": ep["empty_ids"],
+            "layout_rev": ep.get("layout_rev"),
+            "dropped_layout_ids": ep.get("dropped_layout_ids") or [],
+            "dropped_unknown_layout_ids": ep.get("dropped_unknown_layout_ids") or [],
         },
         "cache_dir": str(args.cache_dir),
         "device": str(device),
