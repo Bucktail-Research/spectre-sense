@@ -85,7 +85,7 @@ INSTALLER_HTML = """<!doctype html>
       <li><code>manifest-&lt;key&gt;.json</code> - ESP Web Tools manifests (one per board).</li>
       <li><code>SHA256SUMS</code> - checksums.</li>
     </ul>
-    <div class="muted">Source &amp; licence: Spectre-Sense (GPL-3.0-or-later; firmware includes LGPL-2.1/Apache-2.0 parts - see THIRD-PARTY-NOTICES.md).</div>
+    <div class="muted">Source &amp; licence: <a href="https://github.com/Bucktail-Research/spectre-sense">Spectre-Sense</a> (GPL-3.0-or-later; firmware includes LGPL-2.1/Apache-2.0 parts - see THIRD-PARTY-NOTICES.md).</div>
   </div>
 </main>
 </body>

@@ -33,7 +33,7 @@ Under section 7(b) of the GNU General Public License v3, the copyright holders
 require the following attribution to be preserved in all copies and modified
 versions of the program, and in the legal notices displayed by works containing it:
 
-> This software is Spectre-Sense (<repository URL>). It was informed by Fresnel
+> This software is Spectre-Sense (https://github.com/Bucktail-Research/spectre-sense). It was informed by Fresnel
 > Guard (<https://github.com/adriancubasalvarez/fresnel-guard>) by
 > @Adriancubas1980. No Fresnel Guard code is included.
 

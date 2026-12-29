@@ -54,6 +54,12 @@ frames and ping the gateway. Put at least 3 nodes per floor you want to watch.
 
 ## Quick start
 
+Repository: <https://github.com/Bucktail-Research/spectre-sense>
+
+```bash
+git clone https://github.com/Bucktail-Research/spectre-sense.git
+```
+
 ### 1. Install the PC stack
 
 ```bash
@@ -121,7 +127,7 @@ for you:
 * every push/PR runs the lints + unit tests and builds all targets;
 * a push to `main` publishes the installer bundle to **GitHub Pages**
   (enable *Settings → Pages → Source: GitHub Actions*; the installer is then at
-  `https://<user>.github.io/spectre-sense/`);
+  `https://bucktail-research.github.io/spectre-sense/`);
 * pushing a tag like `v3.1.2` creates/updates a **GitHub Release** with the
   OTA + merged images, manifests, `SHA256SUMS` and the installer bundle as a zip.
 
