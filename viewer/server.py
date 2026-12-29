@@ -475,6 +475,167 @@ def firmware_nodes(timeout: float = 1.5) -> list[dict[str, Any]]:
     return rows
 
 
+# ----------------------------------------------------- local serial / flash --
+_SERIAL_PORT_RE = re.compile(r"^/dev/(tty(ACM|USB)\d+|serial/by-id/[A-Za-z0-9_.:+~-]+)$")
+
+
+def _valid_serial_port(port: str) -> bool:
+    return bool(_SERIAL_PORT_RE.match(str(port or "")))
+
+
+def serial_ports() -> list[dict[str, Any]]:
+    """USB serial ports visible to the machine running the viewer (not the browser)."""
+    import glob
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for pattern in ("/dev/serial/by-id/*", "/dev/ttyACM*", "/dev/ttyUSB*"):
+        for path in sorted(glob.glob(pattern)):
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            seen.add(real)
+            info: dict[str, Any] = {
+                "port": real, "by_id": path if "by-id" in path else None,
+                "accessible": os.access(real, os.R_OK | os.W_OK),
+                "vendor": "", "model": "", "serial": "",
+            }
+            try:
+                text = subprocess.run(["udevadm", "info", "-q", "property", "-n", real],
+                                      capture_output=True, text=True, timeout=2).stdout
+                for line in text.splitlines():
+                    if line.startswith("ID_VENDOR_ID="):
+                        info["vendor"] = line.split("=", 1)[1]
+                    elif line.startswith("ID_MODEL="):
+                        info["model"] = line.split("=", 1)[1]
+                    elif line.startswith("ID_SERIAL_SHORT="):
+                        info["serial"] = line.split("=", 1)[1]
+            except Exception:  # noqa: BLE001
+                pass
+            out.append(info)
+    return out
+
+
+def serial_send(port: str, text: str, wait_ms: int = 1500) -> dict[str, Any]:
+    """Write text to a local USB serial port at 115200 8N1 and return what came back."""
+    if not _valid_serial_port(port):
+        raise ValueError("serial port must be /dev/ttyACM*, /dev/ttyUSB* or /dev/serial/by-id/*")
+    text = str(text or "")
+    if not text or len(text) > 4096:
+        raise ValueError("text to send must be 1..4096 characters")
+    wait_ms = max(200, min(5000, int(wait_ms or 1500)))
+    try:
+        import fcntl
+        import select
+        import termios
+    except ImportError as exc:  # Windows
+        raise ValueError("local serial is only supported on Linux/macOS (%s)" % exc)
+    try:
+        fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError as exc:
+        raise ValueError("cannot open %s: %s" % (port, exc))
+    try:
+        attrs = termios.tcgetattr(fd)
+        attrs[0] = 0  # iflag
+        attrs[1] = 0  # oflag
+        attrs[2] = (attrs[2] & ~termios.CSIZE) | termios.CS8 | termios.CREAD | termios.CLOCAL
+        attrs[3] = 0  # lflag
+        attrs[4] = termios.B115200
+        attrs[5] = termios.B115200
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        # Drop DTR/RTS so UART-bridge boards (classic ESP32) do not reset on open.
+        try:
+            bits = int(termios.TIOCM_DTR | termios.TIOCM_RTS)
+            fcntl.ioctl(fd, termios.TIOCMBIC, bits)
+        except Exception:  # noqa: BLE001
+            pass
+        termios.tcflush(fd, termios.TCIFLUSH)
+        time.sleep(0.15)
+        for line in text.splitlines(keepends=True) or [text]:
+            os.write(fd, line.encode("utf-8", "replace"))
+            time.sleep(0.15)
+        out = b""
+        deadline = time.time() + wait_ms / 1000.0
+        while time.time() < deadline:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if not ready:
+                continue
+            try:
+                chunk = os.read(fd, 4096)
+            except BlockingIOError:
+                chunk = b""
+            if chunk:
+                out += chunk
+        return {"ok": True, "port": port, "bytes_sent": len(text),
+                "output": out.decode("utf-8", "replace")}
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def esptool_bin() -> str | None:
+    """Find an esptool executable (env override, PATH, or arduino-cli's ESP32 package)."""
+    import shutil
+    cands: list[str] = []
+    env = os.environ.get("SPECTRE_ESPTOOL")
+    if env:
+        cands.append(env)
+    for name in ("esptool", "esptool.py"):
+        found = shutil.which(name)
+        if found:
+            cands.append(found)
+    roots = [Path.home() / ".arduino15" / "packages" / "esp32" / "tools" / "esptool_py"]
+    arduino_dir = os.environ.get("ARDUINO_DIRECTORIES_DATA")
+    if arduino_dir:
+        roots.append(Path(arduino_dir) / "packages" / "esp32" / "tools" / "esptool_py")
+    for root in roots:
+        try:
+            versions = sorted((p for p in root.iterdir() if p.is_dir()), reverse=True)
+        except OSError:
+            continue
+        for ver in versions:
+            for name in ("esptool", "esptool.py"):
+                cand = ver / name
+                if cand.is_file():
+                    cands.append(str(cand))
+    for cand in cands:
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
+def flash_serial(port: str, variant: str, dry_run: bool = False, timeout: float = 150.0) -> dict[str, Any]:
+    """Flash the merged image for a target over a local USB serial port (esptool)."""
+    if not _valid_serial_port(port):
+        raise ValueError("serial port must be /dev/ttyACM*, /dev/ttyUSB* or /dev/serial/by-id/*")
+    targets = fw_targets()
+    meta = targets.get(variant)
+    if meta is None:
+        raise ValueError("unknown firmware variant %r" % variant)
+    merged = firmware_bin_path(variant, "merged")
+    if merged is None:
+        raise ValueError("no merged image for %s (run tools/build-firmware.sh)" % variant)
+    exe = esptool_bin()
+    chip = str(meta.get("chip") or "ESP32").lower().replace("-", "")
+    args = [exe or "esptool", "--chip", chip, "--port", port, "--baud", "460800",
+            "--before", "default-reset", "--after", "hard-reset",
+            "write-flash", "0x0", str(merged)]
+    if dry_run:
+        return {"dry_run": True, "command": args, "target": variant, "esptool": exe}
+    if exe is None:
+        raise ValueError("esptool not found - install the arduino-cli ESP32 core or set SPECTRE_ESPTOOL")
+    try:
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ValueError("esptool timed out after %ds" % int(timeout))
+    log = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    tail = "\n".join(log.splitlines()[-20:])
+    if proc.returncode != 0:
+        raise ValueError("esptool failed (exit %d):\n%s" % (proc.returncode, tail))
+    return {"ok": True, "target": variant, "image": merged.name, "port": port, "log": tail}
+
+
 class FloorplanStore:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -2172,6 +2333,9 @@ class ViewerHandler(BaseHTTPRequestHandler):
             self._send_bytes(binf.read_bytes(), "application/octet-stream",
                              extra_headers={"Content-Disposition": 'attachment; filename="%s"' % binf.name})
             return
+        if path == "/api/serial/ports":
+            self._send_json({"ports": serial_ports(), "esptool": bool(esptool_bin())})
+            return
         if path == "/api/firmware/nodes":
             self._send_json({"nodes": firmware_nodes(), "target_fw": firmware_status().get("target_fw")})
             return
@@ -2233,6 +2397,18 @@ class ViewerHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         try:
+            if path == "/api/serial/send":
+                body = self._read_json_body()
+                res = serial_send(str(body.get("port") or ""), str(body.get("text") or ""),
+                                   int(body.get("wait_ms", 1500) or 1500))
+                self._send_json(res)
+                return
+            if path == "/api/firmware/flash":
+                body = self._read_json_body()
+                res = flash_serial(str(body.get("port") or ""), str(body.get("variant") or ""),
+                                   dry_run=bool(body.get("dry_run")))
+                self._send_json(res)
+                return
             if path == "/api/firmware/ota":
                 body = self._read_json_body()
                 node_id = str(body.get("node") or body.get("id") or "")

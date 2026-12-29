@@ -81,6 +81,15 @@ Flashing and USB provisioning need **Chrome or Edge on a secure page**, so open 
 viewer at `http://localhost:8090` on the PC that runs it (or serve it over HTTPS).
 Over Wi-Fi OTA (step 6) works from any browser.
 
+If the browser cannot see the USB port - e.g. **snap Chromium**, whose snap has no
+`serial-port` interface, so Web Serial reports "no compatible devices" - use
+the **server** rows instead: *Flash via server (esptool)* and *Send via server*.
+The viewer process on the PC talks to `/dev/ttyACM*` directly (your user must be
+in the `dialout` group; esptool is picked up from the arduino-cli ESP32 core or
+`$PATH`/`SPECTRE_ESPTOOL`). APIs: `GET /api/serial/ports`,
+`POST /api/serial/send` `{port, text, wait_ms}`,
+`POST /api/firmware/flash` `{port, variant}`.
+
 The panel serves images built once on the server with `arduino-cli` + the ESP32
 Arduino core 3.x. Targets (boards) live in `firmware/targets.json`:
 

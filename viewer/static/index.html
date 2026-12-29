@@ -208,6 +208,14 @@
         <h4 class="fw-sub">1 · Flash a board over USB (browser)</h4>
         <div id="fwFlashButtons" class="fw-buttons"></div>
         <div class="muted" id="fwFlashNote"></div>
+        <div class="fw-grid">
+          <label>…or flash via the server (esptool) - port <select id="fwFlashPort"></select></label>
+          <label>Board <select id="fwFlashVariant"></select></label>
+        </div>
+        <div class="fw-row">
+          <button class="btn btn-sm" id="btnServerFlash">Flash via server</button>
+          <span class="muted" id="fwServerFlashNote"></span>
+        </div>
 
         <h4 class="fw-sub">2 · Set Wi-Fi, name and server over USB</h4>
         <div class="fw-grid">
@@ -217,8 +225,15 @@
           <label>Server (this PC) <input id="fwDest" placeholder="this PC LAN IP" /></label>
           <label>UDP port <input id="fwPort" value="41235" /></label>
         </div>
+        <div class="fw-grid">
+          <label>Server serial port (any browser) <select id="fwServerPort"></select></label>
+        </div>
         <div class="fw-row">
-          <button class="btn btn-primary btn-sm" id="btnSerialConnect">Connect USB serial</button>
+          <button class="btn btn-primary btn-sm" id="btnServerSend">Send via server</button>
+          <span class="muted">Talks to the USB port on the PC running the viewer. Use this if the browser says "No compatible devices found" (e.g. snap Chromium).</span>
+        </div>
+        <div class="fw-row">
+          <button class="btn btn-sm" id="btnSerialConnect">Connect USB serial (browser)</button>
           <button class="btn btn-sm" id="btnSerialSend" disabled>Send to node</button>
           <button class="btn btn-ghost btn-sm" id="btnSerialStatus" disabled>Read status</button>
           <button class="btn btn-ghost btn-sm" id="btnSerialClose" disabled>Disconnect</button>
@@ -459,6 +474,6 @@
     </section>
   </main>
 
-  <script src="/app.js?v=14"></script>
+  <script src="/app.js?v=15"></script>
 </body>
 </html>

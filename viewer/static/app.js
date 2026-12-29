@@ -3236,6 +3236,11 @@
         try { fwState.info = await apiJson("/api/info"); } catch (err) { /* optional */ }
       }
       try { fwState.nodes = (await apiJson("/api/firmware/nodes")).nodes || []; } catch (err) { /* optional */ }
+      try {
+        const sp = await apiJson("/api/serial/ports");
+        fwState.ports = sp.ports || [];
+        fwState.esptool = !!sp.esptool;
+      } catch (err) { /* optional */ }
       renderFirmware();
     } catch (err) { /* keep previous state */ }
   }
@@ -3270,6 +3275,7 @@
       if (ip) $("fwDest").value = ip;
     }
     renderFirmwareOta();
+    renderServerSerialUi();
   }
 
   function renderFirmwareOta() {
@@ -3423,6 +3429,8 @@
     $("btnSerialSend").addEventListener("click", serialProvision);
     $("btnSerialStatus").addEventListener("click", serialReadStatus);
     $("btnSerialClose").addEventListener("click", serialClose);
+    $("btnServerSend").addEventListener("click", serverProvision);
+    $("btnServerFlash").addEventListener("click", serverFlash);
     $("btnAddCustomFlasher").addEventListener("click", addCustomFlasher);
     $("btnCustomOta").addEventListener("click", customOta);
     renderCustomFlashers();
@@ -3485,6 +3493,98 @@
       delete fwState.busy[nodeId];
       loadFirmware();
       pollLive();
+    }
+  }
+
+
+  // ---- server-side USB serial + esptool flashing (works in any browser, no Web Serial) ----
+  function renderServerSerialUi() {
+    const ports = fwState.ports || [];
+    const opts = ports.map(p => {
+      const label = p.port + (p.model ? " \u2014 " + p.model : "") + (p.serial ? " (" + p.serial + ")" : "") + (p.accessible ? "" : " [no permission]");
+      return '<option value="' + escHtml(p.port) + '">' + escHtml(label) + '</option>';
+    }).join("");
+    ["fwServerPort", "fwFlashPort"].forEach(id => {
+      const sel = $(id);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = opts || '<option value="">no USB serial device found</option>';
+      if (prev) sel.value = prev;
+    });
+    const vsel = $("fwFlashVariant");
+    if (vsel) {
+      const prev = vsel.value;
+      const variants = Object.values((fwState.status && fwState.status.variants) || {}).filter(v => v.merged);
+      vsel.innerHTML = variants.map(v => '<option value="' + escHtml(v.key) + '">' + escHtml(v.label) + '</option>').join("") || '<option value="">no image built</option>';
+      if (prev) vsel.value = prev;
+    }
+    const note = $("fwServerFlashNote");
+    if (note) {
+      if (!ports.length) note.textContent = "no USB serial device found on the server";
+      else if (!fwState.esptool) note.textContent = "esptool not found on the server (install the arduino-cli ESP32 core)";
+      else note.textContent = "";
+    }
+    const send = $("btnServerSend"), fl = $("btnServerFlash");
+    if (send) send.disabled = !ports.length;
+    if (fl) fl.disabled = !ports.length || !fwState.esptool;
+  }
+
+  function provisionLines() {
+    const ssid = $("fwSsid").value.trim();
+    const pass = $("fwPass").value;
+    const name = $("fwName").value.trim();
+    const dest = $("fwDest").value.trim();
+    const port = $("fwPort").value.trim() || "41235";
+    if (!ssid) { showToast("Enter the Wi-Fi SSID first.", true); return null; }
+    if (!dest) { showToast("Enter this PC's address as the server (destination).", true); return null; }
+    let text = "WIFI " + ssid + "\t" + pass + "\n";
+    if (name) text += "NAME " + name + "\n";
+    text += "DEST " + dest + " " + port + "\n";
+    text += "STATUS\n";
+    return text;
+  }
+
+  async function serverProvision() {
+    const text = provisionLines();
+    if (!text) return;
+    const port = $("fwServerPort").value;
+    if (!port) { showToast("Pick a server serial port.", true); return; }
+    try {
+      const res = await apiJson("/api/serial/send", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ port: port, text: text, wait_ms: 2500 })
+      });
+      fwLog("[server] sent " + res.bytes_sent + " bytes to " + port);
+      if (res.output) res.output.split(/\r?\n/).forEach(l => { if (l.trim()) fwLog(l); });
+      showToast("Sent Wi-Fi, name and server address via the server - check the log below.");
+    } catch (err) {
+      showToast("Server serial failed: " + err.message, true);
+    }
+  }
+
+  async function serverFlash() {
+    const port = $("fwFlashPort").value;
+    const variant = $("fwFlashVariant").value;
+    if (!port) { showToast("Pick a serial port.", true); return; }
+    if (!variant) { showToast("Pick a board.", true); return; }
+    if (!window.confirm("Flash " + variant + " to " + port + "? This erases the board's settings.")) return;
+    const btn = $("btnServerFlash");
+    btn.disabled = true;
+    fwLog("[server] flashing " + variant + " to " + port + " ...");
+    showToast("Flashing over USB via the server - keep the board connected...");
+    try {
+      const res = await apiJson("/api/firmware/flash", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ port: port, variant: variant })
+      });
+      if (res.log) res.log.split(/\r?\n/).forEach(l => fwLog("  " + l));
+      fwLog("[server] flash OK (" + res.image + ")");
+      showToast("Flashed " + variant + " - now set Wi-Fi in step 2.");
+    } catch (err) {
+      fwLog("[server] flash FAILED: " + err.message);
+      showToast("Flash failed: " + err.message, true);
+    } finally {
+      btn.disabled = false;
     }
   }
 

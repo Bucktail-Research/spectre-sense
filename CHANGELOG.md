@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.2 - unreleased
+
+* Server-side USB serial and flashing (works in any browser, incl. snap Chromium
+  which has no `serial-port` interface, so Web Serial sees no devices):
+  - `GET /api/serial/ports` lists local `/dev/ttyACM*`, `/dev/ttyUSB*`,
+    `/dev/serial/by-id/*` with udev model/serial and accessibility, plus whether
+    esptool was found (PATH or arduino-cli's ESP32 tools package).
+  - `POST /api/serial/send` `{port, text, wait_ms}` writes the firmware serial
+    commands line by line at 115200 8N1 (DTR/RTS dropped to avoid resetting
+    UART-bridge boards) and returns the node's reply.
+  - `POST /api/firmware/flash` `{port, variant[, dry_run]}` runs esptool
+    `write-flash 0x0 <merged.bin>` for a target from `targets.json`.
+* Firmware panel: "Flash via server (esptool)" (port + board) and "Send via
+  server" (Wi-Fi/name/server over the local port), sharing the log pane.
+
 ## 0.5.1 - unreleased
 
 * Fix: `GET /api/info` returned the default-route interface (e.g. the house Wi-Fi
