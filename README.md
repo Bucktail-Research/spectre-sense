@@ -71,7 +71,10 @@ Viewer: <http://localhost:8090>. Logs: `journalctl --user -u spectre-sense-viewe
 
 ### 2. Flash and provision a node (browser - no CLI needed)
 
-The viewer's **Firmware, flashing & provisioning** panel does the whole bring-up:
+The viewer has three tabs: **📡 Live & Record** (floorplans + the training card),
+**🗂 Sessions & AI** (recorded sessions, ML exports, model training) and
+**🔧 Firmware & Nodes** (flashing, USB provisioning, OTA, mesh nodes, node discovery
+and RF links). Open **🔧 Firmware & Nodes** for the whole bring-up:
 
 1. **Flash a board over USB** - plug in a blank node, press *Flash ESP32 (classic)* /
    *ESP32-S3* / *XIAO ESP32-S3* and follow the browser dialog (ESP Web Tools writes
@@ -81,7 +84,7 @@ The viewer's **Firmware, flashing & provisioning** panel does the whole bring-up
    PC's LAN IP - the *server* is the PC running the collector), then
    *Connect USB serial* -> *Send to node*. The log shows the node's JSON replies;
    *Read status* prints its current configuration.
-3. Open **Discover nodes** and press **Pair** (see 4b), then place the node in **Layout** (4).
+3. Open **Discover nodes** (same tab) and press **Pair** (see 4b), then place the node in **Layout** (4).
 
 Flashing and USB provisioning need **Chrome or Edge on a secure page**, so open the
 viewer at `http://localhost:8090` on the PC that runs it (or serve it over HTTPS).
@@ -220,10 +223,34 @@ API: `GET /api/discovery`, `POST /api/floorplan/pair` (`{mac, name?, floor?, x?,
 
 ### 5. Record and train
 
-1. **Empty House**: 2–3 minutes with nobody moving (this is the per-link
-   calibration baseline).
-2. **Single-entity sessions**: stand / sit / lie at spots for 20–30 s each.
-3. Press **Train Both Models** in the viewer (or run the trainers from the CLI).
+Everything for a training session sits in the **📡 Live & Record** tab, in one
+compact card directly under the floorplans (record button on top, then the
+subjects - no scrolling between the map and the controls):
+
+* **The card, top to bottom** - *Start Recording* (2 s countdown) + *Empty house*
+  checkbox + duration pills; the subject chips; `＋ Add subject` (kind + optional
+  name); the staged-subject list; the activity pills (for the selected subject);
+  and a collapsed *More options* row with room / note / z-offset and the guided
+  spatial targets.
+* **Subject chips** - the example roster is **1 adult, 1 child, 1 medium dog and
+  1 cat** (`Adult 1`, `Child 1`, `Dog 1`, `Cat 1`). Click a chip to select it,
+  switch to **Record Pin** mode (toolbar) and tap a floorplan to drop its start
+  pin; for *walking* (or after *Set End Pin*) the next tap sets the end pin.
+* **＋ Add subject** - add any number of **adult**, **child**, **small dog**,
+  **medium dog**, **large dog** or **cat** subjects (blank name auto-numbers
+  them). Added subjects are kept in browser storage (✕ on the chip removes them)
+  and are saved with the session; dog size sets the default heights and can be
+  changed in the staged row.
+* **Empty House**: 2–3 minutes with nobody moving (this is the per-link
+  calibration baseline) - tick *Empty house* and press *Start Recording*.
+* **Multi-subject sessions**: stage each subject (subject chip -> activity ->
+  tap the floor), then press *Start Recording* once for the whole group.
+* Press **Train Both Models** in the **🗂 Sessions & AI** tab (or run the trainers
+  from the CLI); recorded sessions, exports and the AI model panel live there.
+
+Roster entries can also come from `config/roster.json` (see
+`config/examples/roster.example.json`); dogs take a `"size"`: `small`,
+`medium` or `large`.
 
 Models and sessions stay in `~/.local/share/spectre-sense/{models,training}` —
 never commit them.

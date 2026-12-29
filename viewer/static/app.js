@@ -11,6 +11,7 @@
     discovery: null,     // unpaired nodes seen by the collector
     view: "2d",          // "2d" | "3d"
     mode: "view",        // "view" | "record" | "edit"
+    tab: "live",         // "live" | "sessions" | "nodes"
     showLinks: true,
     showLabels: true,
     showPins: true,
@@ -142,8 +143,25 @@
   const ACTS = ["standing", "sitting", "laying_down", "walking"];
   const ADULT_Z = { standing: 3.5, walking: 3.5, sitting: 2.5, laying_down: 1.0 };
   const CHILD_Z = { standing: 2.3, walking: 2.3, sitting: 1.8, laying_down: 0.8 };
+  const DOG_Z = {
+    small: { standing: 1.2, walking: 1.2, sitting: 1.0, laying_down: 0.5 },
+    medium: { standing: 2.0, walking: 2.0, sitting: 1.6, laying_down: 0.7 },
+    large: { standing: 2.5, walking: 2.5, sitting: 2.0, laying_down: 0.8 }
+  };
+  const CAT_Z = { standing: 1.0, walking: 1.0, sitting: 0.8, laying_down: 0.5 };
+  const DOG_SIZES = ["small", "medium", "large"];
   const EXTRA_COLORS = ["#22d3ee", "#f59e0b", "#a3e635", "#fb7185", "#818cf8", "#2dd4bf", "#f97316"];
-  const CUSTOM_PEOPLE_KEY = "csiMeshCustomPeopleV1";
+  const CUSTOM_SUBJECTS_KEY = "csiMeshCustomSubjectsV1";
+  const LEGACY_CUSTOM_PEOPLE_KEY = "csiMeshCustomPeopleV1";
+  // What "＋ Add subject" can create (value of #selAddKind -> defaults).
+  const SUBJECT_KINDS = {
+    adult: { species: "human", age_group: "adult", base: "Adult", icon: "\u{1F9CD}", tag: "adult" },
+    child: { species: "human", age_group: "child", base: "Child", icon: "\u{1F9D2}", tag: "child" },
+    dog_small: { species: "dog", size: "small", base: "Small dog", icon: "\u{1F415}", tag: "small dog" },
+    dog_medium: { species: "dog", size: "medium", base: "Dog", icon: "\u{1F415}", tag: "medium dog" },
+    dog_large: { species: "dog", size: "large", base: "Large dog", icon: "\u{1F415}", tag: "large dog" },
+    cat: { species: "cat", base: "Cat", icon: "\u{1F408}", tag: "cat" }
+  };
 
   function escHtml(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, ch => (
@@ -151,6 +169,28 @@
     ));
   }
   function ageLabel(ag) { return ag === "child" ? "child" : "adult"; }
+  function normDogSize(v) {
+    const s = String(v || "").trim().toLowerCase();
+    if (s === "small" || s === "sm" || s === "s") return "small";
+    if (s === "large" || s === "lg" || s === "l" || s === "big") return "large";
+    return "medium";
+  }
+  function subjectIcon(species, ageGroup) {
+    if (species === "dog") return "\u{1F415}";
+    if (species === "cat") return "\u{1F408}";
+    return ageGroup === "child" ? "\u{1F9D2}" : "\u{1F9CD}";
+  }
+  function zProfile(info) {
+    if (info && info.species === "dog") return Object.assign({}, DOG_Z[normDogSize(info.size)]);
+    if (info && info.species === "cat") return Object.assign({}, CAT_Z);
+    return Object.assign({}, info && info.age_group === "child" ? CHILD_Z : ADULT_Z);
+  }
+  function subjectTag(info) {
+    if (!info) return "";
+    if (info.species === "dog") return normDogSize(info.size) + " dog";
+    if (info.species === "cat") return "cat";
+    return ageLabel(info.age_group);
+  }
   function subjInfo(name) {
     return state.roster.find(r => r.name === name) || { name, species: "human", age_group: "adult",
       icon: "\u{1F9CD}", color: "#94a3b8", z: Object.assign({}, ADULT_Z) };
@@ -162,93 +202,131 @@
       return CHILD_Z[act] != null ? CHILD_Z[act] : 2.3;
     }
     const z = info.z || {};
-    return z[act] != null ? z[act] : 3.0;
+    if (z[act] != null) return z[act];
+    return info.species === "dog" ? 2.0 : (info.species === "cat" ? 1.0 : 3.0);
   }
   function rosterFind(name) {
     const key = String(name || "").trim().toLowerCase();
     return state.roster.find(r => String(r.name || "").toLowerCase() === key);
   }
-  function loadCustomPeople() {
-    try {
-      const arr = JSON.parse(localStorage.getItem(CUSTOM_PEOPLE_KEY) || "[]");
-      if (!Array.isArray(arr)) return;
-      arr.forEach(p => {
-        const name = String((p && p.name) || "").trim().slice(0, 40);
-        if (!name || rosterFind(name)) return;
-        const age = p.age_group === "child" ? "child" : "adult";
-        state.roster.push({
-          name, species: "human", age_group: age, breed: "",
-          icon: p.icon || (age === "child" ? "\u{1F9D2}" : "\u{1F9D1}"),
-          color: p.color || EXTRA_COLORS[state.roster.length % EXTRA_COLORS.length],
-          z: Object.assign({}, age === "child" ? CHILD_Z : ADULT_Z), custom: true
-        });
-      });
-    } catch (err) { /* localStorage unavailable */ }
+  function customEntry(p) {
+    const name = String((p && p.name) || "").trim().slice(0, 40);
+    if (!name) return null;
+    const species = p.species === "dog" || p.species === "cat" ? p.species : "human";
+    const age = species === "human" && p.age_group === "child" ? "child" : "adult";
+    const entry = {
+      name, species,
+      icon: p.icon || subjectIcon(species, age),
+      color: p.color || EXTRA_COLORS[state.roster.filter(r => r.custom).length % EXTRA_COLORS.length],
+      custom: true
+    };
+    if (species === "human") entry.age_group = age;
+    if (species === "dog") entry.size = normDogSize(p.size);
+    entry.z = zProfile(entry);
+    return entry;
   }
-  function saveCustomPeople() {
+  function loadCustomSubjects() {
+    let arr = [];
     try {
-      const arr = state.roster.filter(r => r.custom && r.species === "human").map(r => ({
-        name: r.name, age_group: ageLabel(r.age_group), icon: r.icon, color: r.color
-      }));
-      localStorage.setItem(CUSTOM_PEOPLE_KEY, JSON.stringify(arr));
+      arr = JSON.parse(localStorage.getItem(CUSTOM_SUBJECTS_KEY) || "[]");
+      // pre-pets browsers only stored custom people under the old key
+      if (!Array.isArray(arr) || !arr.length) {
+        arr = JSON.parse(localStorage.getItem(LEGACY_CUSTOM_PEOPLE_KEY) || "[]");
+      }
+    } catch (err) { arr = []; }
+    if (!Array.isArray(arr)) return;
+    arr.forEach(p => {
+      const entry = customEntry(p);
+      if (!entry || rosterFind(entry.name)) return;
+      state.roster.push(entry);
+    });
+  }
+  function saveCustomSubjects() {
+    try {
+      const arr = state.roster.filter(r => r.custom).map(r => {
+        const o = { name: r.name, species: r.species, icon: r.icon, color: r.color };
+        if (r.species === "human") o.age_group = ageLabel(r.age_group);
+        if (r.species === "dog") o.size = normDogSize(r.size);
+        return o;
+      });
+      localStorage.setItem(CUSTOM_SUBJECTS_KEY, JSON.stringify(arr));
     } catch (err) { /* ignore */ }
   }
-  function ensureRosterPerson(en) {
-    if (!en || en.species !== "human") return;
-    const age = en.age_group === "child" ? "child" : "adult";
+  function applyKind(info, kind) {
+    info.species = kind.species;
+    info.icon = kind.icon;
+    if (kind.species === "human") { info.age_group = kind.age_group; delete info.size; }
+    else if (kind.species === "dog") { info.size = kind.size; delete info.age_group; }
+    else { delete info.age_group; delete info.size; }
+    info.z = zProfile(info);
+    return info;
+  }
+  function ensureRosterSubject(en) {
+    if (!en) return;
+    const species = en.species === "dog" || en.species === "cat" ? en.species : "human";
     let info = rosterFind(en.name);
     if (!info) {
-      info = {
-        name: String(en.name).trim().slice(0, 40) || "Person", species: "human", age_group: age, breed: "",
-        icon: age === "child" ? "\u{1F9D2}" : "\u{1F9D1}",
-        color: EXTRA_COLORS[state.roster.filter(r => r.custom).length % EXTRA_COLORS.length],
-        z: Object.assign({}, age === "child" ? CHILD_Z : ADULT_Z), custom: true
-      };
+      info = customEntry({ name: en.name, species: species, age_group: en.age_group, size: en.size });
+      if (!info) return;
       state.roster.push(info);
-      saveCustomPeople();
-    } else {
-      info.age_group = age;
-      info.z = Object.assign({}, age === "child" ? CHILD_Z : ADULT_Z);
+      saveCustomSubjects();
+      return;
+    }
+    if (species === "human") {
+      info.age_group = en.age_group === "child" ? "child" : "adult";
+      info.z = zProfile(info);
+    } else if (species === "dog") {
+      info.size = normDogSize(en.size || info.size);
+      info.z = zProfile(info);
     }
   }
-  function addExtraPerson(rawName, ageRaw) {
-    const age = ageRaw === "child" ? "child" : "adult";
+  function addSubject(kindKey, rawName) {
+    const kind = SUBJECT_KINDS[kindKey] || SUBJECT_KINDS.adult;
     let name = String(rawName || "").trim().slice(0, 40);
     if (!name) {
-      const base = age === "child" ? "Child" : "Adult";
       let i = 1;
-      while (rosterFind(base + " " + i)) i++;
-      name = base + " " + i;
+      while (rosterFind(kind.base + " " + i)) i++;
+      name = kind.base + " " + i;
     }
     let info = rosterFind(name);
     if (info) {
-      if (info.species === "human") {
-        info.age_group = age;
-        info.z = Object.assign({}, age === "child" ? CHILD_Z : ADULT_Z);
-        if (info.custom) info.icon = age === "child" ? "\u{1F9D2}" : "\u{1F9D1}";
-        const ent = findEnt(info.name);
-        if (ent) {
-          ent.age_group = age;
-          if (ent.start) ent.start.z_offset_ft = defaultZ(ent.name, ent.activity, age);
-          if (ent.end) ent.end.z_offset_ft = defaultZ(ent.name, ent.activity, age);
-        }
-        if (info.custom) saveCustomPeople();
+      // existing subject: re-apply the chosen kind (Adult 1 -> Child, Dog 1 -> large, ...)
+      applyKind(info, kind);
+      if (info.custom) saveCustomSubjects();
+      const ent = findEnt(info.name);
+      if (ent) {
+        ent.species = info.species;
+        if (info.species === "human") ent.age_group = info.age_group;
+        if (info.species === "dog") ent.size = info.size;
+        if (ent.start) ent.start.z_offset_ft = defaultZ(ent.name, ent.activity, ent.age_group);
+        if (ent.end) ent.end.z_offset_ft = defaultZ(ent.name, ent.activity, ent.age_group);
       }
       selectSubject(info.name);
-      showToast("Selected existing " + info.name + " (" + ageLabel(age) + ").");
-      return info.name;
+      showToast("Selected existing " + info.name + " (" + subjectTag(info) + ").");
+    } else {
+      info = { name, species: kind.species, icon: kind.icon,
+        color: EXTRA_COLORS[state.roster.filter(r => r.custom).length % EXTRA_COLORS.length],
+        custom: true };
+      applyKind(info, kind);
+      state.roster.push(info);
+      saveCustomSubjects();
+      selectSubject(name);
+      showToast("Added " + name + " (" + subjectTag(info) + "). Tap the floor to place their pin.");
     }
-    info = {
-      name, species: "human", age_group: age, breed: "",
-      icon: age === "child" ? "\u{1F9D2}" : "\u{1F9D1}",
-      color: EXTRA_COLORS[state.roster.filter(r => r.custom).length % EXTRA_COLORS.length],
-      z: Object.assign({}, age === "child" ? CHILD_Z : ADULT_Z), custom: true
-    };
-    state.roster.push(info);
-    saveCustomPeople();
-    selectSubject(name);
-    showToast("Added " + name + " (" + ageLabel(age) + "). Place their pin.");
+    syncActiveRecordingEntities();
+    renderRosterChips(); renderStagedList(); updateTargetReadout(); renderAll();
     return name;
+  }
+  function removeCustomSubject(name) {
+    const info = rosterFind(name);
+    if (!info || !info.custom) return;
+    state.roster = state.roster.filter(r => r !== info);
+    setActiveEntities(activeEntities().filter(e => e.name !== name));
+    if (state.selSubject === name) state.selSubject = "";
+    saveCustomSubjects();
+    syncActiveRecordingEntities();
+    renderRosterChips(); renderStagedList(); updateTargetReadout(); renderAll();
+    showToast("Removed " + name + " from the roster.");
   }
   function floorBase(fid) {
     const fl = state.floorplan && state.floorplan.floors.find(f => f.id === fid);
@@ -278,12 +356,16 @@
         const staged = !!findEnt(r.name);
         b.className = "subj-chip" + (state.selSubject === r.name ? " active" : "") + (staged ? " staged" : "");
         b.style.setProperty("--sc", r.color);
-        const meta = sp === "human"
-          ? '<span class="age-tag">' + ageLabel(r.age_group) + "</span>"
-          : (r.breed ? '<span class="muted" style="font-size:10px">' + escHtml(r.breed) + "</span>" : "");
-        b.innerHTML = "<span>" + r.icon + "</span><span>" + escHtml(r.name) + "</span>" + meta + '<span class="dot-staged"></span>';
-        b.title = r.name + (sp === "human" ? " (" + ageLabel(r.age_group) + ")" : (r.breed ? " (" + r.breed + ")" : ""));
+        const tag = sp === "human" ? ageLabel(r.age_group) : (sp === "dog" ? normDogSize(r.size) : "");
+        const meta = tag ? '<span class="age-tag">' + escHtml(tag) + "</span>" : "";
+        const breed = r.breed ? ' <span class="muted" style="font-size:10px">' + escHtml(r.breed) + "</span>" : "";
+        b.innerHTML = "<span>" + r.icon + "</span><span>" + escHtml(r.name) + "</span>" + meta + breed +
+          '<span class="dot-staged"></span>' +
+          (r.custom ? '<span class="chip-rm" title="Remove ' + escHtml(r.name) + ' from the roster">\u2715</span>' : "");
+        b.title = r.name + " (" + subjectTag(r) + ")" + (r.custom ? " \u00b7 click \u2715 to remove" : "");
         b.addEventListener("click", () => selectSubject(r.name));
+        const rm = b.querySelector(".chip-rm");
+        if (rm) rm.addEventListener("click", (ev) => { ev.stopPropagation(); removeCustomSubject(r.name); });
         wrap.appendChild(b);
       });
     });
@@ -323,9 +405,11 @@
       const ageSel = e.species === "human"
         ? '<select data-age title="Age group">' + ["adult", "child"].map(a =>
             '<option value="' + a + '"' + (ageLabel(e.age_group) === a ? " selected" : "") + ">" + a + "</option>").join("") + "</select>"
-        : "";
-      row.innerHTML = "<span>" + info.icon + " <strong>" + escHtml(e.name) + "</strong>" +
-        (e.species === "human" ? ' <span class="age-tag">' + ageLabel(e.age_group) + "</span>" : "") + "</span>" +
+        : (e.species === "dog"
+            ? '<select data-size title="Dog size">' + DOG_SIZES.map(sz =>
+                '<option value="' + sz + '"' + (normDogSize(e.size) === sz ? " selected" : "") + ">" + sz + "</option>").join("") + "</select>"
+            : "");
+      row.innerHTML = "<span>" + info.icon + " <strong>" + escHtml(e.name) + "</strong>" + "</span>" +
         '<select data-act>' + ACTS.map(a => '<option value="' + a + '"' + (a === e.activity ? " selected" : "") + ">" + actLabel(a) + "</option>").join("") + "</select>" +
         ageSel +
         '<span class="grow muted">' + loc + (s ? " \u00b7 z+" + Number(s.z_offset_ft).toFixed(1) + " ft" : "") + "</span>" +
@@ -346,11 +430,26 @@
         const infoR = rosterFind(e.name);
         if (infoR && infoR.species === "human") {
           infoR.age_group = e.age_group;
-          infoR.z = Object.assign({}, e.age_group === "child" ? CHILD_Z : ADULT_Z);
+          infoR.z = zProfile(infoR);
           if (infoR.custom) {
-            infoR.icon = e.age_group === "child" ? "\u{1F9D2}" : "\u{1F9D1}";
-            saveCustomPeople();
+            infoR.icon = subjectIcon("human", e.age_group);
+            saveCustomSubjects();
           }
+        }
+        if (e.start) e.start.z_offset_ft = defaultZ(e.name, e.activity, e.age_group);
+        if (e.end) e.end.z_offset_ft = defaultZ(e.name, e.activity, e.age_group);
+        if (state.selSubject === e.name && e.start) $("inpZOffset").value = e.start.z_offset_ft;
+        syncActiveRecordingEntities();
+        renderRosterChips(); renderStagedList(); renderAll();
+      });
+      const sizeEl = row.querySelector("[data-size]");
+      if (sizeEl) sizeEl.addEventListener("change", (ev) => {
+        e.size = normDogSize(ev.target.value);
+        const infoR = rosterFind(e.name);
+        if (infoR && infoR.species === "dog") {
+          infoR.size = e.size;
+          infoR.z = zProfile(infoR);
+          if (infoR.custom) saveCustomSubjects();
         }
         if (e.start) e.start.z_offset_ft = defaultZ(e.name, e.activity, e.age_group);
         if (e.end) e.end.z_offset_ft = defaultZ(e.name, e.activity, e.age_group);
@@ -478,6 +577,8 @@
     const g = state.guided;
     const rec = state.live && state.live.recorder;
     const recActive = !!(rec && rec.state !== "idle");
+    const more = $("trainMore");
+    if (more && g && g.active && !more.open) more.open = true;
     if (!g || !g.active) {
       st.textContent = "Ready · 6 ft grid on Floors 2 & 3 · " + state.duration_s + "s/target";
       btnStart.classList.remove("hidden");
@@ -603,6 +704,18 @@
     });
   }
 
+  function setTab(tab) {
+    state.tab = tab;
+    document.body.dataset.tab = tab;
+    document.querySelectorAll("#tabBar [data-tab]").forEach(b => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("hidden", p.id !== "tabPanel-" + tab));
+    if (tab === "live") renderAll();
+  }
+
   function setMode(mode) {
     if (state.mode === "edit" && mode !== "edit" && state.draftNodes && state.nodesDirty) {
       if (!window.confirm("You have unsaved node position changes. Discard them?")) return;
@@ -610,6 +723,7 @@
     if (state.mode === "layout" && mode !== "layout" && layout.dirty) {
       if (!window.confirm("You have unsaved layout changes. Discard them?")) return;
     }
+    if (mode !== "view" && state.tab !== "live") setTab("live");
     state.mode = mode;
     document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
     $("editBanner").classList.toggle("hidden", mode !== "edit");
@@ -625,6 +739,8 @@
     }
     const lp = $("layoutPanel");
     if (lp) lp.classList.toggle("hidden", mode !== "layout");
+    const tc = $("trainCard");
+    if (tc) tc.classList.toggle("hidden", mode === "layout");
     const inLayout = mode === "layout";
     $("view2d").classList.toggle("hidden", inLayout || state.view !== "2d");
     $("view3d").classList.toggle("hidden", inLayout || state.view !== "3d");
@@ -1666,7 +1782,8 @@
         loc = s.entities.map(en => {
           const st = en.start || {};
           let t = subjInfo(en.name).icon + " " + escHtml(en.name) +
-            (en.species === "human" ? " (" + ageLabel(en.age_group) + ")" : "") +
+            (en.species === "human" ? " (" + ageLabel(en.age_group) + ")"
+              : (en.species === "dog" ? " (" + normDogSize(en.size) + " dog)" : "")) +
             " " + actLabel(en.activity) + " F" + st.floor + " (" + st.x_ft + ", " + st.y_ft + ")";
           if (en.end) t += "\u2192F" + en.end.floor + " (" + en.end.x_ft + ", " + en.end.y_ft + ")";
           return t;
@@ -1784,6 +1901,7 @@
   // ---- UI Controls Wiring ----
   document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
   document.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => setMode(b.dataset.mode)));
+  document.querySelectorAll("#tabBar [data-tab]").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
 
   $("chkLinks").addEventListener("change", (e) => { state.showLinks = e.target.checked; renderAll(); });
   $("chkLabels").addEventListener("change", (e) => { state.showLabels = e.target.checked; renderAll(); });
@@ -1840,6 +1958,7 @@
       const age = sinfo.age_group === "child" ? "child" : "adult";
       e = { name, species: sinfo.species, age_group: age, activity: act,
             start: { floor: fid, x_ft: px, y_ft: py, z_offset_ft: defaultZ(name, act, age) }, end: null };
+      if (sinfo.species === "dog") e.size = normDogSize(sinfo.size);
       list.push(e);
       state.awaitingEnd = false;
     } else if (state.awaitingEnd) {
@@ -1861,6 +1980,7 @@
         start: { floor: e.start.floor, x_ft: e.start.x_ft, y_ft: e.start.y_ft,
                  z_ft: Math.round((floorBase(e.start.floor) + Number(e.start.z_offset_ft)) * 100) / 100 } };
       if (e.species === "human") o.age_group = e.age_group === "child" ? "child" : "adult";
+      if (e.species === "dog") o.size = normDogSize(e.size);
       if (e.end) o.end = { floor: e.end.floor, x_ft: e.end.x_ft, y_ft: e.end.y_ft,
                  z_ft: Math.round((floorBase(e.end.floor) + Number(e.end.z_offset_ft)) * 100) / 100 };
       return o;
@@ -1890,6 +2010,7 @@
       z_offset_ft: Math.round(((p.z_ft != null ? p.z_ft : floorBase(p.floor) + 3) - floorBase(p.floor)) * 100) / 100 } : null;
     const age = en.species === "human" ? (en.age_group === "child" ? "child" : "adult") : undefined;
     return { name: en.name, species: en.species, age_group: age,
+      size: en.species === "dog" ? normDogSize(en.size) : undefined,
       activity: en.activity || "standing", start: conv(en.start), end: conv(en.end) };
   }
 
@@ -1898,7 +2019,7 @@
     const s = state.sessions.find(x => x.session_id === sid);
     if (!s) { showToast("Session not found", true); return; }
     const editEntities = (s.entities || []).map(entityFromServer);
-    editEntities.forEach(en => ensureRosterPerson(en));
+    editEntities.forEach(en => ensureRosterSubject(en));
     state.editor = {
       sid,
       empty: s.present === 0,
@@ -1964,16 +2085,14 @@
     renderRosterChips(); renderStagedList(); updateTargetReadout(); renderAll();
   });
 
-  // Extra people: optional name + Adult/Child, saved locally and with the session.
+  // Add subject (adult / child / small-medium-large dog / cat): saved locally and with the session.
   const addExtraBtn = $("btnAddExtraPerson");
   if (addExtraBtn) {
     addExtraBtn.addEventListener("click", () => {
       const nameEl = $("inpExtraName");
-      const ageEl = $("selExtraAge");
-      addExtraPerson(nameEl ? nameEl.value : "", ageEl ? ageEl.value : "adult");
+      const kindEl = $("selAddKind");
+      addSubject(kindEl ? kindEl.value : "adult", nameEl ? nameEl.value : "");
       if (nameEl) { nameEl.value = ""; nameEl.focus(); }
-      syncActiveRecordingEntities();
-      renderRosterChips(); renderStagedList(); updateTargetReadout(); renderAll();
     });
   }
   const extraNameEl = $("inpExtraName");
@@ -3603,7 +3722,8 @@
         const rr = await apiJson("/api/roster");
         state.roster = rr.roster || [];
       } catch (err) { state.roster = []; }
-      loadCustomPeople();
+      loadCustomSubjects();
+      if (!state.selSubject && state.roster.length) selectSubject(state.roster[0].name);
       renderRosterChips();
       renderStagedList();
       renderGuidedPanel();

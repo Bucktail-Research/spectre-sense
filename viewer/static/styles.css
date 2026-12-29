@@ -644,3 +644,76 @@ body {
 .fw-log { max-height: 130px; overflow: auto; margin: 6px 0 0; padding: 6px 8px; font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #94a3b8; background: rgba(2, 6, 23, 0.6); border: 1px solid var(--border); border-radius: 6px; white-space: pre-wrap; }
 .fw-log:empty { display: none; }
+
+/* ---- Top-level tabs (Live & Record / Sessions & AI / Firmware & Nodes) ---- */
+.tabbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tab-btn {
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tab-btn:hover { filter: brightness(1.15); }
+.tab-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #06131f;
+}
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.tab-panel .layout-card { margin-bottom: 0; }
+.panels-grid.single-col { grid-template-columns: minmax(0, 1fr); }
+
+/* Map-only toolbar controls and mode banners only apply on the Live tab. */
+body:not([data-tab="live"]) .live-only { display: none !important; }
+body:not([data-tab="live"]) .mode-banner { display: none !important; }
+
+/* The record-mode banner is only a hint; keep it slim so the map + card fit. */
+.mode-banner.record-hint { padding: 5px 16px; font-size: 12px; }
+
+/* ---- Compact training card, directly under the floorplan ---- */
+.train-card { gap: 6px; padding: 8px 12px; }
+.train-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.train-card .rec-actions { flex-wrap: wrap; align-items: center; }
+.train-card .btn-record { flex: 0 0 auto; min-width: 200px; }
+.train-duration { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.train-duration .pill { padding: 3px 9px; font-size: 11.5px; }
+.train-activity { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.train-activity .pill { padding: 3px 9px; font-size: 11.5px; }
+.train-card .roster-chips { margin: 2px 0; }
+.train-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.train-row .add-subject-row { flex: 1 1 320px; margin: 0; padding: 4px 8px; }
+.train-row .ent-tools { margin: 0; }
+.train-card .target-readout { padding: 4px 9px; font-size: 12px; }
+.train-card .staged-list { margin: 2px 0; }
+.train-card .staged-row { padding: 4px 8px; }
+.train-card .ent-tools { margin: 0; }
+.train-more { border-top: 1px dashed var(--border); padding-top: 5px; }
+.train-more > summary { cursor: pointer; font-size: 12px; color: var(--muted); user-select: none; }
+.train-more[open] > summary { margin-bottom: 8px; }
+.train-more .guided-panel { margin-top: 8px; }
+.subj-chip .chip-rm {
+  margin-left: 2px;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.2;
+  opacity: 0.75;
+}
+.subj-chip .chip-rm:hover { opacity: 1; background: rgba(239, 68, 68, 0.35); }

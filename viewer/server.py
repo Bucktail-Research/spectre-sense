@@ -1527,6 +1527,7 @@ class TrainingRecorder:
                     pe = cf.entity_pos_at(e, t, fdefs)
                     ents_t.append({"name": e["name"], "species": e["species"],
                                    "age_group": e.get("age_group") if e.get("species") == "human" else None,
+                                   "size": e.get("size") if e.get("species") == "dog" else None,
                                    "activity": e["activity"],
                                    "floor": pe["floor"], "x_ft": round(pe["x_ft"], 2), "y_ft": round(pe["y_ft"], 2),
                                    "z_ft": round(pe["z_ft"], 2), "start": e["start"], "end": e.get("end")})

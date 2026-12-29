@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.5 - unreleased
+
+* Viewer tabs: **📡 Live & Record** (floorplans + training card), **🗂 Sessions & AI**
+  (recorded sessions, ML exports, AI model panel) and **🔧 Firmware & Nodes** (USB
+  flashing, provisioning, OTA, mesh nodes, node discovery, RF links). The map-only
+  toolbar controls (2D/3D, modes, toggles, gain) and the mode banners only show on
+  the Live tab; Layout / Record Pin / Edit Nodes automatically switch to it.
+* Training setup moved into one compact card directly under the floorplan: the
+  *Start Recording* button (+ *Empty house* checkbox and duration pills) is on the
+  first row, then the subject chips, `＋ Add subject`, the staged-subject list and
+  the activity pills. Room / note / z-offset and the guided spatial targets moved
+  into a collapsed *More options* disclosure; the `empty` activity pill is replaced
+  by the *Empty house* checkbox. No scrolling between the map and the session setup.
+* Default example roster is now 1 adult, 1 child, 1 medium dog and 1 cat
+  (`Adult 1`, `Child 1`, `Dog 1`, `Cat 1`; `config/examples/roster.example.json`).
+* `＋ Add subject` can add adults, children, small / medium / large dogs and cats -
+  optional name, auto-numbered, custom subjects persist in browser storage
+  (migrates the old `csiMeshCustomPeopleV1` key) and are saved with the session;
+  custom chips get a ✕ to remove them from the roster.
+* Dogs carry a `size` (small / medium / large) with its own height profile:
+  `csi_features.DOG_Z`, `norm_dog_size()`, `default_z_for()`; the size is stored on
+  the session entity, editable in the staged row and shown in the session list.
+  Legacy roster dogs without a size keep the large-dog heights; the default cat
+  icon is now 🐈.
+
 ## 0.5.4 - unreleased
 
 * Fix node hangs / watchdog resets caused by aggressive HTTP `/status` probing:

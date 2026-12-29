@@ -6,7 +6,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <title>Spectre-Sense · Wi-Fi CSI sensing viewer</title>
-  <link rel="stylesheet" href="/styles.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
   <!-- Vendored ESP Web Tools (Apache-2.0): flash ESP boards from the browser over USB. -->
   <script type="module" src="/vendor/esp-web-tools/install-button.js"></script>
   <style>
@@ -52,7 +52,7 @@
     .ai-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   </style>
 </head>
-<body>
+<body data-tab="live">
   <header class="topbar">
     <div class="brand">
       <span class="brand-dot" id="liveDot"></span>
@@ -63,29 +63,29 @@
     </div>
 
     <div class="toolbar">
-      <div class="seg-group" role="group" aria-label="View mode">
+      <div class="seg-group live-only" role="group" aria-label="View mode">
         <button class="seg-btn active" data-view="2d">2D Floors</button>
         <button class="seg-btn" data-view="3d">3D Stack</button>
       </div>
 
-      <div class="seg-group" role="group" aria-label="Interaction mode">
+      <div class="seg-group live-only" role="group" aria-label="Interaction mode">
         <button class="seg-btn active" data-mode="view">View</button>
         <button class="seg-btn" data-mode="record">Record Pin</button>
         <button class="seg-btn" data-mode="edit">Edit Nodes</button>
         <button class="seg-btn" data-mode="layout">Layout</button>
       </div>
 
-      <div class="toggles">
+      <div class="toggles live-only">
         <label class="chk"><input type="checkbox" id="chkLinks" checked /> Links</label>
         <label class="chk"><input type="checkbox" id="chkLabels" checked /> Labels</label>
         <label class="chk"><input type="checkbox" id="chkPins" checked /> Pins</label>
       </div>
 
-      <div class="gain-wrap">
+      <div class="gain-wrap live-only">
         <label for="gainSlider">Gain <span id="gainVal">1.2×</span></label>
         <input type="range" id="gainSlider" min="0.4" max="3.5" step="0.1" value="1.2" />
       </div>
-      <div class="muted" style="font-size:11px;align-self:center;white-space:nowrap">Heat = suspicion (dark → red) · dots ≥55% confidence (±8 ft)</div>
+      <div class="muted live-only" style="font-size:11px;align-self:center;white-space:nowrap">Heat = suspicion (dark → red) · dots ≥55% confidence (±8 ft)</div>
     </div>
   </header>
 
@@ -102,11 +102,20 @@
 
   <div class="mode-banner record-hint hidden" id="recordBanner">
     <div class="banner-text">
-      <strong>Record Pin Mode:</strong> Pick a subject chip (configure your own roster in <code>config/roster.json</code>) and an activity below, then tap a floor to drop their <em>Start</em> pin. For <em>walking</em> (or after <em>Set End Pin</em>) the next tap sets their <em>End</em> pin. Add as many subjects as you like, then hit <em>Start Recording</em>.
+      <strong>Record Pin Mode:</strong> Pick a subject chip under the map and an activity, then tap a floor to drop their <em>Start</em> pin. For <em>walking</em> (or after <em>Set End Pin</em>) the next tap sets their <em>End</em> pin. Stage as many subjects as you like (<em>＋ Add subject</em>), then hit <em>Start Recording</em>.
     </div>
   </div>
 
   <main class="main-wrap">
+    <!-- Top-level tabs: map + recording, sessions/AI, firmware + nodes -->
+    <nav class="tabbar" id="tabBar" role="tablist" aria-label="Sections">
+      <button class="tab-btn active" data-tab="live" role="tab" aria-selected="true" aria-controls="tabPanel-live">📡 Live &amp; Record</button>
+      <button class="tab-btn" data-tab="sessions" role="tab" aria-selected="false" aria-controls="tabPanel-sessions">🗂 Sessions &amp; AI</button>
+      <button class="tab-btn" data-tab="nodes" role="tab" aria-selected="false" aria-controls="tabPanel-nodes">🔧 Firmware &amp; Nodes</button>
+    </nav>
+
+    <!-- ===== Live & Record: floorplans + compact training card right below the map ===== -->
+    <div class="tab-panel" id="tabPanel-live" role="tabpanel">
     <!-- Floorplan / layout editor -->
     <section class="layout-card hidden" id="layoutPanel">
       <div class="floor-head">
@@ -196,9 +205,167 @@
         <canvas id="canvas3d"></canvas>
       </div>
     </section>
+    <!-- Compact training session setup: record button + subjects, right under the map -->
+    <section class="card train-card" id="trainCard">
+      <div class="train-head">
+        <div class="rec-actions">
+          <button class="btn btn-record" id="btnStartRec">● Start Recording (2s countdown)</button>
+          <button class="btn btn-danger hidden" id="btnStopRec">■ Stop &amp; Save</button>
+          <button class="btn btn-ghost hidden" id="btnDiscardRec">Discard</button>
+          <label class="chk empty-toggle"><input type="checkbox" id="chkEmptyHouse" /> Empty house (present = 0)</label>
+        </div>
+        <div class="train-activity">
+          <span class="muted">Activity</span>
+          <div class="pill-group" id="activityGroup">
+            <button class="pill active" data-val="standing">standing</button>
+            <button class="pill" data-val="walking">walking</button>
+            <button class="pill" data-val="sitting">sitting</button>
+            <button class="pill" data-val="laying_down">laying down</button>
+          </div>
+        </div>
+        <div class="train-duration">
+          <span class="muted">Duration</span>
+          <div class="pill-group" id="durationGroup">
+            <button class="pill" data-val="10">10s</button>
+            <button class="pill active" data-val="15">15s</button>
+            <button class="pill" data-val="20">20s</button>
+            <button class="pill" data-val="30">30s</button>
+            <button class="pill" data-val="60">60s</button>
+            <button class="pill" data-val="120">2m</button>
+            <button class="pill" data-val="180">3m</button>
+          </div>
+        </div>
+      </div>
+      <div class="rec-progress hidden" id="recProgressWrap">
+        <div class="rec-progress-head">
+          <span id="recStateText">Countdown…</span>
+          <span id="recFramesText">0 frames</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="recProgressFill"></div>
+        </div>
+      </div>
+      <div class="toast hidden" id="recToast"></div>
+      <div class="roster-chips" id="rosterChips"></div>
+      <div class="train-row">
+        <div class="extra-person-row add-subject-row">
+          <label for="selAddKind">＋ Add subject</label>
+          <select id="selAddKind" aria-label="Subject type">
+            <option value="adult">Adult</option>
+            <option value="child">Child</option>
+            <option value="dog_small">Small dog</option>
+            <option value="dog_medium">Medium dog</option>
+            <option value="dog_large">Large dog</option>
+            <option value="cat">Cat</option>
+          </select>
+          <input type="text" id="inpExtraName" maxlength="40" placeholder="Name (optional)" />
+          <button class="btn btn-primary btn-sm" id="btnAddExtraPerson" type="button">Add</button>
+        </div>
+        <div class="ent-tools">
+          <button class="btn btn-ghost btn-sm" id="btnSetEnd">⇢ Set End Pin for selected</button>
+          <button class="btn btn-ghost btn-sm" id="btnClearEnd">✕ Remove End Pin</button>
+          <button class="btn btn-ghost btn-sm" id="btnClearPins">Clear pins</button>
+        </div>
+      </div>
+      <div class="target-readout compact" id="targetReadout">
+        No subjects staged — click a subject chip, switch to <strong>Record Pin</strong> mode and tap a floorplan, or check <strong>Empty house</strong>.
+      </div>
+      <div class="staged-list" id="stagedList"></div>
+      <div class="entity-editor hidden" id="entityEditor">
+        <h4 id="editorTitle">Edit entities</h4>
+        <div class="hint-line">Add or fix who was where: pick a subject chip (or <em>＋ Add subject</em>), tap the floor to place/move their Start pin, use <em>Set End Pin</em> if they moved. Then <strong>Save Entities</strong>.</div>
+        <div class="ent-tools">
+          <button class="btn btn-primary btn-sm" id="btnSaveEntities">💾 Save Entities</button>
+          <button class="btn btn-ghost btn-sm" id="btnCancelEntities">Close</button>
+          <label class="chk"><input type="checkbox" id="chkEditorEmpty" /> This was an Empty House session</label>
+        </div>
+      </div>
+      <details class="train-more" id="trainMore">
+        <summary>More options · room, note, z offset, guided targets</summary>
+        <div class="form-row">
+          <div class="field">
+            <label for="inpRoom">Room (optional)</label>
+            <input type="text" id="inpRoom" placeholder="e.g. Kitchen, Living Room, Hall" />
+          </div>
+          <div class="field">
+            <label for="inpNote">Note (optional)</label>
+            <input type="text" id="inpNote" placeholder="e.g. facing north, pacing" />
+          </div>
+          <div class="field field-sm">
+            <label for="inpZOffset">Z offset (ft, selected)</label>
+            <input type="number" id="inpZOffset" min="0" max="8.5" step="0.1" value="3.5" />
+          </div>
+        </div>
+        <div class="guided-panel" id="guidedPanel">
+          <div class="guided-head">
+            <strong>🎯 Guided Spatial Targets</strong>
+            <span class="muted" id="guidedStatus">Ready · 6 ft grid on Floors 2 &amp; 3</span>
+          </div>
+          <div class="guided-actions">
+            <button class="btn btn-primary" id="btnGuidedStart">🎯 Start Guided Targets</button>
+            <button class="btn btn-record hidden" id="btnGuidedRec">● Record Current Target (15s)</button>
+            <button class="btn btn-ghost hidden" id="btnGuidedSkip">⏭ Skip Target</button>
+            <button class="btn btn-ghost hidden" id="btnGuidedStop">✕ End Guided</button>
+          </div>
+          <div class="guided-note" id="guidedNote">
+            Targets appear on the map. Walk to the bright target, press <strong>Record Current Target</strong>,
+            and the next target appears automatically. Skip any spot you can’t reach. Label only yourself
+            (standing); roaming cat motion is treated as unlabelled noise.
+          </div>
+        </div>
+      </details>
+    </section>
+    </div>
 
+    <!-- ===== Sessions & AI: recorded sessions, ML exports, model training ===== -->
+    <div class="tab-panel hidden" id="tabPanel-sessions" role="tabpanel">
+      <section class="panels-grid single-col">
+        <div class="card">
+          <div class="card-head">
+            <h3>Recorded Sessions &amp; ML Exports</h3>
+            <span class="muted" id="sessionSummary">0 sessions · 0 frames</span>
+          </div>
+          <div class="export-bar">
+            <a class="btn btn-primary" href="/api/export/bundle.zip" download>⬇ ML Bundle (.zip)</a>
+            <a class="btn btn-ghost" href="/api/export/csv" download>CSV</a>
+            <a class="btn btn-ghost" href="/api/export/jsonl" download>JSONL</a>
+            <a class="btn btn-ghost" href="/api/floorplan" target="_blank">Floorplan JSON</a>
+          </div>
+          <div class="sessions-list" id="sessionsList">
+            <div class="empty-msg">No training sessions recorded yet.</div>
+          </div>
+        </div>
+      </section>
+    <!-- AI Model & Live Tracker (bottom, after all floor maps and data tools) -->
+    <section class="panels-grid" id="aiSection">
+      <div class="card" style="grid-column: 1 / -1;">
+        <div class="card-head">
+          <h3>🤖 AI Model &amp; Live Tracker</h3>
+          <span class="muted" id="aiStatusText">Checking model…</span>
+        </div>
+        <div class="ai-row">
+          <button class="btn btn-train" id="btnTrainModel">⚡ Train Both Models</button>
+          <label class="chk"><input type="checkbox" id="chkAiTracker" checked /> AI Tracker overlay (2D + 3D)</label>
+          <label class="chk">Unknown below <input type="number" id="inpUnknownThr" min="0" max="0.99" step="0.05" value="0.55" style="width:60px" /> confidence</label>
+          <button class="btn btn-ghost btn-sm" id="btnSaveThr">Save</button>
+        </div>
+        <div class="rec-progress hidden" id="trainProgressWrap">
+          <div class="rec-progress-head"><span id="trainStageText">Training…</span><span id="trainPctText">0%</span></div>
+          <div class="progress-track"><div class="progress-fill" id="trainProgressFill"></div></div>
+        </div>
+        <div class="ai-live" id="aiLiveText">No model yet — record sessions, then hit <strong>Train Model</strong>.</div>
+        <div class="ai-grid" id="aiMetrics"></div>
+        <div id="aiHeads"></div>
+        <ul class="ai-tips" id="aiTips"></ul>
+        <div class="train-log hidden" id="trainLog"></div>
+      </div>
+    </section>
+    </div>
+
+    <!-- ===== Firmware & Nodes: flashing/provisioning/OTA, mesh nodes, discovery ===== -->
+    <div class="tab-panel hidden" id="tabPanel-nodes" role="tabpanel">
     <!-- Firmware flashing, USB provisioning and LAN OTA -->
-    <section class="panels-grid" id="firmwareSection">
+    <section class="panels-grid single-col" id="firmwareSection">
       <div class="card">
         <div class="card-head">
           <h3>Firmware, flashing &amp; provisioning</h3>
@@ -265,147 +432,6 @@
         <div class="muted" style="font-size:11.5px">An ESP Web Tools manifest URL (e.g. a fork's Pages/Release build) flashes a board over USB from this page. An OTA image URL is downloaded by the server and pushed to the node over Wi-Fi &mdash; the node must be online and paired.</div>
       </div>
     </section>
-
-    <!-- Training Data Recorder & Exports -->
-    <section class="panels-grid recorder-sessions-stack">
-      <div class="card">
-        <div class="card-head">
-          <h3>Labeled Training Data Recorder</h3>
-          <label class="chk empty-toggle">
-            <input type="checkbox" id="chkEmptyHouse" /> Empty House (present=0)
-          </label>
-        </div>
-
-        <div class="guided-panel" id="guidedPanel">
-          <div class="guided-head">
-            <strong>🎯 Guided Spatial Targets</strong>
-            <span class="muted" id="guidedStatus">Ready · 6 ft grid on Floors 2 &amp; 3</span>
-          </div>
-          <div class="guided-actions">
-            <button class="btn btn-primary" id="btnGuidedStart">🎯 Start Guided Targets</button>
-            <button class="btn btn-record hidden" id="btnGuidedRec">● Record Current Target (15s)</button>
-            <button class="btn btn-ghost hidden" id="btnGuidedSkip">⏭ Skip Target</button>
-            <button class="btn btn-ghost hidden" id="btnGuidedStop">✕ End Guided</button>
-          </div>
-          <div class="guided-note" id="guidedNote">
-            Targets appear on the map. Walk to the bright target, press <strong>Record Current Target</strong>,
-            and the next target appears automatically. Skip any spot you can’t reach. Label only yourself
-            (standing); roaming cat motion is treated as unlabelled noise.
-          </div>
-        </div>
-
-        <div class="entity-editor hidden" id="entityEditor">
-          <h4 id="editorTitle">Edit entities</h4>
-          <div class="hint-line">Add or fix who was where: pick a subject chip (or add an extra Adult/Child person above), tap the floor to place/move their Start pin, use <em>Set End Pin</em> if they moved. Then <strong>Save Entities</strong>.</div>
-          <div class="ent-tools">
-            <button class="btn btn-primary btn-sm" id="btnSaveEntities">💾 Save Entities</button>
-            <button class="btn btn-ghost btn-sm" id="btnCancelEntities">Close</button>
-            <label class="chk"><input type="checkbox" id="chkEditorEmpty" /> This was an Empty House session</label>
-          </div>
-        </div>
-
-        <div class="roster-label">Subjects — click one, choose activity, then tap a floor</div>
-        <div class="roster-chips" id="rosterChips"></div>
-        <div class="extra-person-row">
-          <label for="inpExtraName">＋ Extra person</label>
-          <input type="text" id="inpExtraName" maxlength="40" placeholder="Name (optional)" />
-          <select id="selExtraAge" aria-label="Age group">
-            <option value="adult">Adult</option>
-            <option value="child">Child</option>
-          </select>
-          <button class="btn btn-primary btn-sm" id="btnAddExtraPerson" type="button">Add person</button>
-        </div>
-        <div class="hint-line">For someone not in the roster: choose Adult/Child, optionally enter a name (blank auto-names them), then click <strong>Add person</strong> and place their pin. Extra people are saved with the training session.</div>
-
-        <div class="target-readout" id="targetReadout">
-          No subjects staged — click a subject chip, switch to <strong>Record Pin</strong> mode and tap a floorplan, or check <strong>Empty House</strong>.
-        </div>
-
-        <div class="staged-list" id="stagedList"></div>
-        <div class="ent-tools">
-          <button class="btn btn-ghost btn-sm" id="btnSetEnd">⇢ Set End Pin for selected</button>
-          <button class="btn btn-ghost btn-sm" id="btnClearEnd">✕ Remove End Pin</button>
-          <button class="btn btn-ghost btn-sm" id="btnClearPins">Clear Pins</button>
-        </div>
-
-        <div class="form-row">
-          <div class="field">
-            <label>Activity</label>
-            <div class="pill-group" id="activityGroup">
-              <button class="pill active" data-val="standing">standing</button>
-              <button class="pill" data-val="walking">walking</button>
-              <button class="pill" data-val="sitting">sitting</button>
-              <button class="pill" data-val="laying_down">laying down</button>
-              <button class="pill" data-val="empty">empty</button>
-            </div>
-          </div>
-
-          <div class="field">
-            <label>Duration</label>
-            <div class="pill-group" id="durationGroup">
-              <button class="pill" data-val="10">10s</button>
-              <button class="pill active" data-val="15">15s</button>
-              <button class="pill" data-val="20">20s</button>
-              <button class="pill" data-val="30">30s</button>
-              <button class="pill" data-val="60">60s</button>
-              <button class="pill" data-val="120">2m</button>
-              <button class="pill" data-val="180">3m</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="field">
-            <label for="inpRoom">Room (optional)</label>
-            <input type="text" id="inpRoom" placeholder="e.g. Kitchen, Living Room, Hall" />
-          </div>
-          <div class="field">
-            <label for="inpNote">Note (optional)</label>
-            <input type="text" id="inpNote" placeholder="e.g. facing north, pacing" />
-          </div>
-          <div class="field field-sm">
-            <label for="inpZOffset">Z offset (ft, selected)</label>
-            <input type="number" id="inpZOffset" min="0" max="8.5" step="0.1" value="3.5" />
-          </div>
-        </div>
-
-        <div class="rec-actions">
-          <button class="btn btn-record" id="btnStartRec">● Start Recording (2s countdown)</button>
-          <button class="btn btn-danger hidden" id="btnStopRec">■ Stop &amp; Save</button>
-          <button class="btn btn-ghost hidden" id="btnDiscardRec">Discard</button>
-        </div>
-
-        <div class="rec-progress hidden" id="recProgressWrap">
-          <div class="rec-progress-head">
-            <span id="recStateText">Countdown…</span>
-            <span id="recFramesText">0 frames</span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill" id="recProgressFill"></div>
-          </div>
-        </div>
-        <div class="toast hidden" id="recToast"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h3>Recorded Sessions &amp; ML Exports</h3>
-          <span class="muted" id="sessionSummary">0 sessions · 0 frames</span>
-        </div>
-
-        <div class="export-bar">
-          <a class="btn btn-primary" href="/api/export/bundle.zip" download>⬇ ML Bundle (.zip)</a>
-          <a class="btn btn-ghost" href="/api/export/csv" download>CSV</a>
-          <a class="btn btn-ghost" href="/api/export/jsonl" download>JSONL</a>
-          <a class="btn btn-ghost" href="/api/floorplan" target="_blank">Floorplan JSON</a>
-        </div>
-
-        <div class="sessions-list" id="sessionsList">
-          <div class="empty-msg">No training sessions recorded yet.</div>
-        </div>
-      </div>
-    </section>
-
     <!-- Live Nodes & Active Links -->
     <section class="panels-grid">
       <div class="card">
@@ -447,33 +473,9 @@
         </div>
       </div>
     </section>
-
-    <!-- AI Model & Live Tracker (bottom, after all floor maps and data tools) -->
-    <section class="panels-grid" id="aiSection">
-      <div class="card" style="grid-column: 1 / -1;">
-        <div class="card-head">
-          <h3>🤖 AI Model &amp; Live Tracker</h3>
-          <span class="muted" id="aiStatusText">Checking model…</span>
-        </div>
-        <div class="ai-row">
-          <button class="btn btn-train" id="btnTrainModel">⚡ Train Both Models</button>
-          <label class="chk"><input type="checkbox" id="chkAiTracker" checked /> AI Tracker overlay (2D + 3D)</label>
-          <label class="chk">Unknown below <input type="number" id="inpUnknownThr" min="0" max="0.99" step="0.05" value="0.55" style="width:60px" /> confidence</label>
-          <button class="btn btn-ghost btn-sm" id="btnSaveThr">Save</button>
-        </div>
-        <div class="rec-progress hidden" id="trainProgressWrap">
-          <div class="rec-progress-head"><span id="trainStageText">Training…</span><span id="trainPctText">0%</span></div>
-          <div class="progress-track"><div class="progress-fill" id="trainProgressFill"></div></div>
-        </div>
-        <div class="ai-live" id="aiLiveText">No model yet — record sessions, then hit <strong>Train Model</strong>.</div>
-        <div class="ai-grid" id="aiMetrics"></div>
-        <div id="aiHeads"></div>
-        <ul class="ai-tips" id="aiTips"></ul>
-        <div class="train-log hidden" id="trainLog"></div>
-      </div>
-    </section>
+    </div>
   </main>
 
-  <script src="/app.js?v=17"></script>
+  <script src="/app.js?v=18"></script>
 </body>
 </html>

@@ -1,9 +1,8 @@
 {
   "roster": [
-    {"name": "Subject A", "species": "human", "age_group": "adult", "color": "#38bdf8"},
-    {"name": "Subject B", "species": "human", "age_group": "adult", "color": "#f472b6"},
-    {"name": "Child A", "species": "human", "age_group": "child", "color": "#34d399"},
-    {"name": "Dog 1", "species": "dog", "breed": "", "color": "#fb923c"},
+    {"name": "Adult 1", "species": "human", "age_group": "adult", "color": "#38bdf8"},
+    {"name": "Child 1", "species": "human", "age_group": "child", "color": "#34d399"},
+    {"name": "Dog 1", "species": "dog", "size": "medium", "breed": "", "color": "#fb923c"},
     {"name": "Cat 1", "species": "cat", "color": "#e879f9"}
   ]
 }

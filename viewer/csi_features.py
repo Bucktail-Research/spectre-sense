@@ -48,16 +48,35 @@ ACTIVITIES = ["standing", "sitting", "laying_down", "walking"]
 # ---------------------------------------------------------------- roster ----
 _HUMAN_Z = {"standing": 3.5, "walking": 3.5, "sitting": 2.5, "laying_down": 1.0}
 _CHILD_Z = {"standing": 2.3, "walking": 2.3, "sitting": 1.8, "laying_down": 0.8}
-_DANE_Z = {"standing": 2.5, "walking": 2.5, "sitting": 2.0, "laying_down": 0.8}
-_LAB_Z = {"standing": 2.0, "walking": 2.0, "sitting": 1.6, "laying_down": 0.7}
+_SMALL_DOG_Z = {"standing": 1.2, "walking": 1.2, "sitting": 1.0, "laying_down": 0.5}
+_LAB_Z = {"standing": 2.0, "walking": 2.0, "sitting": 1.6, "laying_down": 0.7}          # medium dog
+_DANE_Z = {"standing": 2.5, "walking": 2.5, "sitting": 2.0, "laying_down": 0.8}         # large dog
 _CAT_Z = {"standing": 1.0, "walking": 1.0, "sitting": 0.8, "laying_down": 0.5}
+DOG_SIZES = ("small", "medium", "large")
+DOG_Z = {"small": _SMALL_DOG_Z, "medium": _LAB_Z, "large": _DANE_Z}
+
+
+def norm_dog_size(value: Any) -> str | None:
+    s = str(value or "").strip().lower()
+    if s in ("small", "sm", "s", "tiny", "puppy", "little"):
+        return "small"
+    if s in ("medium", "med", "m", "mid", "average", "normal"):
+        return "medium"
+    if s in ("large", "lg", "l", "big", "giant", "xl"):
+        return "large"
+    return None
+
+
 def _default_roster() -> list[dict[str, Any]]:
-    """Generic fallback roster. Edit config/roster.json (see config/examples) to add your own."""
+    """Generic fallback roster: 1 adult, 1 child, 1 medium dog and 1 cat.
+
+    Edit config/roster.json (see config/examples/roster.example.json) or add
+    subjects from the viewer's training card to change it."""
     return [
-        {"name": "Subject A", "species": "human", "age_group": "adult", "breed": "", "icon": "\U0001F9CD", "color": "#38bdf8", "z": dict(_HUMAN_Z)},
-        {"name": "Subject B", "species": "human", "age_group": "adult", "breed": "", "icon": "\U0001F9CD", "color": "#f472b6", "z": dict(_HUMAN_Z)},
-        {"name": "Pet 1", "species": "dog", "breed": "", "icon": "\U0001F415", "color": "#fb923c", "z": dict(_DANE_Z)},
-        {"name": "Pet 2", "species": "cat", "breed": "", "icon": "\U0001F408", "color": "#e879f9", "z": dict(_CAT_Z)},
+        {"name": "Adult 1", "species": "human", "age_group": "adult", "breed": "", "icon": "\U0001F9CD", "color": "#38bdf8", "z": dict(_HUMAN_Z)},
+        {"name": "Child 1", "species": "human", "age_group": "child", "breed": "", "icon": "\U0001F9D2", "color": "#34d399", "z": dict(_CHILD_Z)},
+        {"name": "Dog 1", "species": "dog", "size": "medium", "breed": "", "icon": "\U0001F415", "color": "#fb923c", "z": dict(_LAB_Z)},
+        {"name": "Cat 1", "species": "cat", "breed": "", "icon": "\U0001F408", "color": "#e879f9", "z": dict(_CAT_Z)},
     ]
 
 
@@ -99,10 +118,18 @@ def _load_roster() -> list[dict[str, Any]]:
                 child = str(it.get("age_group") or "adult").strip().lower() == "child"
                 entry["age_group"] = "child" if child else "adult"
                 entry["z"] = dict(_CHILD_Z if child else _HUMAN_Z)
+                default_icon = "\U0001F9D2" if child else "\U0001F9CD"
+            elif species == "dog":
+                # legacy dog entries without a size were drawn at large-dog heights
+                size = norm_dog_size(it.get("size")) or "large"
+                entry["size"] = size
+                entry["z"] = dict(DOG_Z[size])
+                default_icon = "\U0001F415"
             else:
-                entry["z"] = dict(_DANE_Z if species == "dog" else _CAT_Z)
+                entry["z"] = dict(_CAT_Z)
+                default_icon = "\U0001F408"
             entry["breed"] = str(it.get("breed") or "")
-            entry["icon"] = str(it.get("icon") or ("\U0001F9CD" if species == "human" else "\U0001F415"))
+            entry["icon"] = str(it.get("icon") or default_icon)
             entry["color"] = str(it.get("color") or "#94a3b8")
             out.append(entry)
         if out:
@@ -156,6 +183,19 @@ def default_z_offset(name: str, activity: str, age_group: str | None = None) -> 
     if ag == "child":
         return float(_CHILD_Z.get(act, 2.3))
     return float((info.get("z") or _HUMAN_Z).get(act, 3.0))
+
+
+def default_z_for(species: str, activity: str, age_group: str | None = None,
+                  size: str | None = None) -> float:
+    """Height above the floor (ft) from species / age group / dog size + activity."""
+    act = norm_activity(activity)
+    sp = str(species or "human").lower()
+    if sp == "dog":
+        return float(DOG_Z[norm_dog_size(size) or "medium"].get(act, 2.0))
+    if sp == "cat":
+        return float(_CAT_Z.get(act, 1.0))
+    ag = norm_age_group(age_group, "human") or "adult"
+    return float((_CHILD_Z if ag == "child" else _HUMAN_Z).get(act, 3.5))
 
 
 # ------------------------------------------------------------- floorplan ----
@@ -580,6 +620,9 @@ def normalize_entities(raw: Any, fdefs: dict[int, dict[str, float]]) -> list[dic
         age_group = (norm_age_group(e.get("age_group") or e.get("age"), species)
                      or norm_age_group(info.get("age_group"), species)
                      or ("adult" if species == "human" else None))
+        size = None
+        if species == "dog":
+            size = norm_dog_size(e.get("size")) or norm_dog_size(info.get("size")) or "medium"
         activity = norm_activity(e.get("activity"), "standing")
         if activity == "empty":
             activity = "standing"
@@ -590,7 +633,7 @@ def normalize_entities(raw: Any, fdefs: dict[int, dict[str, float]]) -> list[dic
         if start["floor"] not in fdefs:
             raise ValueError(name + ": unknown floor " + str(start["floor"]))
         if src.get("z_ft") is None and src.get("z_offset_ft") is None:
-            start["z_ft"] = fdefs[start["floor"]]["z_base"] + default_z_offset(name, activity, age_group)
+            start["z_ft"] = fdefs[start["floor"]]["z_base"] + default_z_for(species, activity, age_group, size)
         end = None
         es = e.get("end")
         if isinstance(es, dict) and es.get("floor") is not None and es.get("x_ft") is not None:
@@ -599,7 +642,7 @@ def normalize_entities(raw: Any, fdefs: dict[int, dict[str, float]]) -> list[dic
             if end["floor"] not in fdefs:
                 raise ValueError(name + ": unknown end floor " + str(end["floor"]))
             if es.get("z_ft") is None and es.get("z_offset_ft") is None:
-                end["z_ft"] = fdefs[end["floor"]]["z_base"] + default_z_offset(name, activity, age_group)
+                end["z_ft"] = fdefs[end["floor"]]["z_base"] + default_z_for(species, activity, age_group, size)
         for p in (start, end):
             if p is None:
                 continue
@@ -613,6 +656,8 @@ def normalize_entities(raw: Any, fdefs: dict[int, dict[str, float]]) -> list[dic
         }
         if species == "human":
             ent["age_group"] = age_group or "adult"
+        elif species == "dog":
+            ent["size"] = size
         if e.get("note"):
             ent["note"] = str(e.get("note"))[:120]
         out.append(ent)
